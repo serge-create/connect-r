@@ -1,0 +1,299 @@
+import { Theme } from "../theme.slint";
+import { Avatar } from "avatar.slint";
+
+export component ChatHeader inherits Rectangle {
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <string> typing-text: "";
+    in property <string> avatar-letter: "?";
+    in property <int> avatar-color-idx: 0;
+    in property <bool> has-avatar: false;
+    in property <image> avatar;
+    in property <bool> is-group: false;
+    in property <bool> is-client: false;
+    in property <int> presence-kind: 0;
+    in property <string> connection-banner: "";
+    in property <bool> connection-warning: false;
+    in property <bool> search-open: false;
+    in property <bool> info-open: false;
+
+    callback info-clicked();
+    callback search-toggle-clicked();
+    callback create-ticket-clicked();
+    callback more-clicked(length, length);
+
+    property <string> hover-tip: "";
+    property <length> hover-tip-x: 0px;
+
+    height: Theme.header-height;
+    background: Theme.bg-header;
+
+    VerticalLayout {
+        spacing: 0;
+
+        HorizontalLayout {
+            height: Theme.header-height - 1px;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-3;
+            spacing: Theme.space-3;
+
+            // Clickable avatar + title area -> opens side Info panel
+            Rectangle {
+                horizontal-stretch: 1;
+                background: Theme.transparent-color;
+
+                HorizontalLayout {
+                    spacing: Theme.space-3;
+                    alignment: start;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Avatar {
+                            size: Theme.avatar-md;
+                            letter: root.avatar-letter;
+                            color-idx: root.avatar-color-idx;
+                            has-image: root.has-avatar;
+                            img: root.avatar;
+                            show-status: !root.is-group;
+                            presence-kind: root.presence-kind;
+                            status-border: Theme.bg-header;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 1px;
+
+                        HorizontalLayout {
+                            spacing: 6px;
+                            alignment: start;
+
+                            if root.is-group: VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    width: 15px;
+                                    height: 15px;
+                                    source: Theme.dark-mode
+                                        ? @image-url("../assets/ui/group-dark.png")
+                                        : @image-url("../assets/ui/group-light.png");
+                                    image-fit: contain;
+                                }
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.title;
+                                color: Theme.text-primary;
+                                font-family: Theme.font-family;
+                                font-size: Theme.font-lg;
+                                font-weight: 600;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Text {
+                            text: root.typing-text != "" ? root.typing-text : root.subtitle;
+                            color: root.typing-text != "" ? Theme.text-link : Theme.text-muted;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.info-clicked(); }
+                }
+            }
+
+            if root.connection-warning && root.connection-banner != "": VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 24px;
+                    border-radius: 12px;
+                    background: Theme.bg-plate;
+                    border-width: 1px;
+                    border-color: Theme.accent-orange;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text {
+                            text: root.connection-banner;
+                            color: Theme.accent-orange;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            // Call button (disabled per spec with tooltip)
+            VerticalLayout {
+                alignment: center;
+                call-btn := Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    Image {
+                        width: 20px;
+                        height: 20px;
+                        x: 7px;
+                        y: 7px;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/call-dis-dark.png")
+                            : @image-url("../assets/ui/call-dis-light.png");
+                        image-fit: contain;
+                        opacity: 0.65;
+                    }
+                    ct := TouchArea {
+                        changed has-hover => {
+                            root.hover-tip = self.has-hover ? "Недоступно в этой версии" : "";
+                            root.hover-tip-x = call-btn.x - 120px;
+                        }
+                    }
+                }
+            }
+
+            // RDA button (P2P / client only, disabled per spec with tooltip)
+            if !root.is-group: VerticalLayout {
+                alignment: center;
+                rda-btn := Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    Image {
+                        width: 20px;
+                        height: 20px;
+                        x: 7px;
+                        y: 7px;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/rda-dis-dark.png")
+                            : @image-url("../assets/ui/rda-dis-light.png");
+                        image-fit: contain;
+                        opacity: 0.65;
+                    }
+                    rt := TouchArea {
+                        changed has-hover => {
+                            root.hover-tip = self.has-hover ? "Недоступно в этой версии" : "";
+                            root.hover-tip-x = rda-btn.x - 120px;
+                        }
+                    }
+                }
+            }
+
+            // Create ticket button (client support line chat)
+            if root.is-client: VerticalLayout {
+                alignment: center;
+                tk-btn := Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: tk-touch.has-hover ? Theme.hover-tint : Theme.transparent-color;
+                    Image {
+                        width: 19px;
+                        height: 19px;
+                        x: 7.5px;
+                        y: 7.5px;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/ctx-ticket-dark.png")
+                            : @image-url("../assets/ui/ctx-ticket-light.png");
+                        image-fit: contain;
+                    }
+                    tk-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        changed has-hover => {
+                            root.hover-tip = self.has-hover ? "Создать заявку" : "";
+                            root.hover-tip-x = tk-btn.x - 80px;
+                        }
+                        clicked => { root.create-ticket-clicked(); }
+                    }
+                }
+            }
+
+            // Search button (opens right-hand search panel)
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: (root.search-open || find-touch.has-hover) ? Theme.hover-tint : Theme.transparent-color;
+                    Image {
+                        width: 20px;
+                        height: 20px;
+                        x: 7px;
+                        y: 7px;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/find-dark.png")
+                            : @image-url("../assets/ui/find-light.png");
+                        image-fit: contain;
+                    }
+                    find-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.search-toggle-clicked(); }
+                    }
+                }
+            }
+
+            // More menu '⋮'
+            VerticalLayout {
+                alignment: center;
+                more-btn := Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: (more-touch.has-hover || root.info-open) ? Theme.hover-tint : Theme.transparent-color;
+                    Image {
+                        width: 20px;
+                        height: 20px;
+                        x: 7px;
+                        y: 7px;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/more-dark.png")
+                            : @image-url("../assets/ui/more-light.png");
+                        image-fit: contain;
+                    }
+                    more-touch := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.more-clicked(
+                                more-btn.absolute-position.x - 180px,
+                                more-btn.absolute-position.y + more-btn.height + 4px
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border-default;
+        }
+    }
+
+    // Tooltip for disabled header actions
+    if root.hover-tip != "": Rectangle {
+        x: max(8px, min(root.width - self.width - 8px, root.hover-tip-x));
+        y: root.height + 4px;
+        height: 26px;
+        width: ht.preferred-width + 18px;
+        border-radius: Theme.radius-sm;
+        background: Theme.bg-tooltip;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: Theme.shadow-md;
+        z: 99;
+        ht := Text {
+            text: root.hover-tip;
+            color: Theme.text-tooltip;
+            font-family: Theme.font-family;
+            font-size: Theme.font-xs;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,501 @@
+import { Theme } from "../theme.slint";
+import { MentionCandidate } from "../types.slint";
+import { Avatar } from "avatar.slint";
+
+export component Composer inherits Rectangle {
+    in-out property <string> text: "";
+    in property <string> mode-title: "";
+    in property <string> mode-preview: "";
+    in property <bool> is-forward-mode: false;
+    in property <int> upload-progress: -1;
+    in property <string> upload-label: "";
+
+    // Multi-message selection action bar (Section 4.1)
+    in property <bool> selection-mode: false;
+    in property <int> selected-count: 0;
+
+    // @-mentions popover in group chats
+    in property <bool> mentions-open: false;
+    in property <[MentionCandidate]> mentions;
+
+    callback send-clicked(string);
+    callback attach-clicked();
+    callback emoji-clicked();
+    callback cancel-mode-clicked();
+    callback paste-check() -> bool;
+    callback text-edited(string);
+    callback mention-selected(string);
+    callback copy-selected-clicked();
+    callback forward-selected-clicked();
+    callback cancel-selection-clicked();
+
+    background: Theme.bg-composer;
+
+    VerticalLayout {
+        width: parent.width;
+        spacing: 0;
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border-default;
+        }
+
+        // Upload progress bar
+        if root.upload-progress >= 0: Rectangle {
+            height: 28px;
+            background: Theme.bg-panel;
+
+            HorizontalLayout {
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-4;
+                spacing: Theme.space-3;
+
+                Text {
+                    text: root.upload-label;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-sm;
+                    vertical-alignment: center;
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.border-default;
+                        Rectangle {
+                            x: 0;
+                            width: parent.width * (root.upload-progress / 100);
+                            height: 6px;
+                            border-radius: 3px;
+                            background: Theme.accent-blue;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Selection mode action bar (replaces composer when active)
+        if root.selection-mode: Rectangle {
+            height: Theme.composer-min-height;
+            background: Theme.bg-panel;
+
+            HorizontalLayout {
+                padding-left: Theme.space-4;
+                padding-right: Theme.space-3;
+                spacing: Theme.space-3;
+
+                Text {
+                    text: "Выбрано: " + root.selected-count;
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-base;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+
+                Rectangle { horizontal-stretch: 1; }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 34px;
+                        width: cp-lbl.preferred-width + 24px;
+                        border-radius: Theme.radius-sm;
+                        background: root.selected-count > 0
+                            ? (cp-t.has-hover ? Theme.accent-blue-hover : Theme.accent-blue)
+                            : Theme.bg-plate;
+                        cp-lbl := Text {
+                            text: "Копировать как текст";
+                            color: root.selected-count > 0 ? Theme.white : Theme.text-muted;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        cp-t := TouchArea {
+                            enabled: root.selected-count > 0;
+                            mouse-cursor: pointer;
+                            clicked => { root.copy-selected-clicked(); }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 34px;
+                        width: fw-lbl.preferred-width + 24px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: Theme.border-default;
+                        background: fw-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                        fw-lbl := Text {
+                            text: "Переслать";
+                            color: Theme.text-primary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        fw-t := TouchArea {
+                            enabled: root.selected-count > 0;
+                            mouse-cursor: pointer;
+                            clicked => { root.forward-selected-clicked(); }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 34px;
+                        width: cn-lbl.preferred-width + 20px;
+                        border-radius: Theme.radius-sm;
+                        background: cn-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                        cn-lbl := Text {
+                            text: "Отмена";
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        cn-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.cancel-selection-clicked(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Reply / Edit / Forward banner
+        if !root.selection-mode && root.mode-title != "": Rectangle {
+            height: 46px;
+            background: Theme.bg-panel;
+
+            HorizontalLayout {
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-3;
+                spacing: Theme.space-2;
+
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 16px;
+                        height: 16px;
+                        source: root.is-forward-mode
+                            ? (Theme.dark-mode ? @image-url("../assets/ui/forward-dark.png") : @image-url("../assets/ui/forward-light.png"))
+                            : (Theme.dark-mode ? @image-url("../assets/ui/quote-dark.png") : @image-url("../assets/ui/quote-light.png"));
+                        image-fit: contain;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 2px;
+                        height: 28px;
+                        border-radius: 1px;
+                        background: Theme.quote-line;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 1px;
+                    Text {
+                        text: root.mode-title;
+                        color: Theme.text-link;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-sm;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.mode-preview;
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-sm;
+                        overflow: elide;
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: 14px;
+                        background: cancel-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                        Image {
+                            width: 12px;
+                            height: 12px;
+                            x: 8px;
+                            y: 8px;
+                            source: Theme.dark-mode
+                                ? @image-url("../assets/ui/close-dark.png")
+                                : @image-url("../assets/ui/close-light.png");
+                            image-fit: contain;
+                        }
+                        cancel-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.cancel-mode-clicked(); }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Main input row (52px min, auto-grows on Shift+Enter)
+        if !root.selection-mode: HorizontalLayout {
+            height: root.text == "" ? Theme.composer-min-height : max(Theme.composer-min-height, min(160px, input.preferred-height + 32px));
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-top: 8px;
+            padding-bottom: 8px;
+            spacing: Theme.space-2;
+
+            // Attach button
+            VerticalLayout {
+                alignment: end;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: attach-t.has-hover ? Theme.hover-tint : Theme.transparent-color;
+                    Image {
+                        width: 22px;
+                        height: 22px;
+                        x: 7px;
+                        y: 7px;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/attach-dark.png")
+                            : @image-url("../assets/ui/attach-light.png");
+                        image-fit: contain;
+                    }
+                    attach-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.attach-clicked(); }
+                    }
+                }
+            }
+
+            // Emoji button
+            VerticalLayout {
+                alignment: end;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: emoji-t.has-hover ? Theme.hover-tint : Theme.transparent-color;
+                    Image {
+                        width: 22px;
+                        height: 22px;
+                        x: 7px;
+                        y: 7px;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/emoji-dark.png")
+                            : @image-url("../assets/ui/emoji-light.png");
+                        image-fit: contain;
+                    }
+                    emoji-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.emoji-clicked(); }
+                    }
+                }
+            }
+
+            // Multiline input box
+            input-wrap := Rectangle {
+                horizontal-stretch: 1;
+                preferred-height: 36px;
+                background: Theme.transparent-color;
+                clip: true;
+
+                key-scope := FocusScope {
+                    capture-key-pressed(ev) => {
+                        if ev.text == Key.Return && !ev.modifiers.shift {
+                            if root.text != "" {
+                                root.send-clicked(root.text);
+                                root.text = "";
+                                root.text-edited("");
+                            }
+                            return accept;
+                        }
+                        if (ev.modifiers.control && (ev.text == "v" || ev.text == "V" || ev.text == "м" || ev.text == "М"))
+                            || (ev.modifiers.shift && ev.text == Key.Insert) {
+                            if !root.paste-check() {
+                                input.paste();
+                            }
+                            return accept;
+                        }
+                        if ev.modifiers.control && (ev.text == "c" || ev.text == "C" || ev.text == "с" || ev.text == "С" || ev.text == Key.Insert) {
+                            input.copy();
+                            return accept;
+                        }
+                        if ev.modifiers.control && (ev.text == "x" || ev.text == "X" || ev.text == "ч" || ev.text == "Ч") {
+                            input.cut();
+                            return accept;
+                        }
+                        if ev.modifiers.control && (ev.text == "a" || ev.text == "A" || ev.text == "ф" || ev.text == "Ф") {
+                            input.select-all();
+                            return accept;
+                        }
+                        return reject;
+                    }
+
+                    ContextMenuArea {
+                        width: 100%;
+                        height: 100%;
+                        Menu {
+                            MenuItem {
+                                title: "Вырезать";
+                                activated => { input.cut(); }
+                            }
+                            MenuItem {
+                                title: "Копировать";
+                                activated => { input.copy(); }
+                            }
+                            MenuItem {
+                                title: "Вставить";
+                                activated => {
+                                    if !root.paste-check() {
+                                        input.paste();
+                                    }
+                                }
+                            }
+                            MenuSeparator {}
+                            MenuItem {
+                                title: "Выделить всё";
+                                activated => { input.select-all(); }
+                            }
+                        }
+
+                        input := TextInput {
+                            x: 6px;
+                            y: 4px;
+                            width: parent.width - 12px;
+                            height: parent.height - 8px;
+                            text <=> root.text;
+                            color: Theme.text-primary;
+                            selection-background-color: Theme.accent-blue;
+                            selection-foreground-color: Theme.white;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-base;
+                            single-line: false;
+                            wrap: word-wrap;
+                            vertical-alignment: center;
+                            edited => { root.text-edited(root.text); }
+                        }
+                    }
+                }
+
+                if root.text == "": Text {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height;
+                    text: "Написать сообщение";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-base;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Circular send button (PNG already includes blue/teal circle + white arrow)
+            VerticalLayout {
+                alignment: end;
+                Rectangle {
+                    width: Theme.send-button-size;
+                    height: Theme.send-button-size;
+                    border-radius: Theme.send-button-size / 2;
+                    background: send-t.has-hover ? Theme.send-btn-hover : Theme.send-btn-bg;
+                    clip: true;
+
+                    Image {
+                        width: 100%;
+                        height: 100%;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/send-dark.png")
+                            : @image-url("../assets/ui/send-light.png");
+                        image-fit: cover;
+                        opacity: send-t.has-hover ? 0.92 : 1.0;
+                    }
+
+                    send-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if root.text != "" {
+                                root.send-clicked(root.text);
+                                root.text = "";
+                                root.text-edited("");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // @-mentions popover attached directly above composer
+    if root.mentions-open && root.mentions.length > 0: Rectangle {
+        x: 68px;
+        y: -self.height - 4px;
+        width: 280px;
+        height: min(210px, root.mentions.length * 40px + 8px);
+        border-radius: Theme.radius-md;
+        background: Theme.bg-popup;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 12px;
+        drop-shadow-color: Theme.shadow-md;
+        z: 90;
+
+        VerticalLayout {
+            padding: 4px;
+            spacing: 2px;
+
+            for cand in root.mentions: Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-sm;
+                background: mt.has-hover ? Theme.bg-selected : Theme.transparent-color;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 8px;
+                    alignment: start;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Avatar {
+                            size: 24px;
+                            letter: cand.letter;
+                            color-idx: cand.color-idx;
+                        }
+                    }
+
+                    Text {
+                        text: cand.name;
+                        color: Theme.text-primary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-sm;
+                        overflow: elide;
+                        vertical-alignment: center;
+                    }
+                }
+
+                mt := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.mention-selected(cand.short-name); }
+                }
+            }
+        }
+    }
+}

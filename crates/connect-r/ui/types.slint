@@ -1,0 +1,223 @@
+export struct ChatItemData {
+    chat-key: string,
+    title: string,
+    subtitle: string,
+    avatar-letter: string,
+    avatar-color-idx: int,
+    has-avatar: bool,
+    avatar: image,
+    is-group: bool,
+    is-mobile: bool,
+    presence-kind: int,
+    show-presence: bool,
+    last-prefix: string,
+    last-prefix-own: bool,
+    last-preview: string,
+    last-time: string,
+    last-is-outgoing: bool,
+    last-is-read: bool,
+    unread-count: int,
+    is-pinned: bool,
+    is-selected: bool,
+    section-header: string,
+}
+
+export struct ReactionData {
+    emoji: string,
+    count: int,
+    own: bool,
+}
+
+export struct MessageItemData {
+    id: string,
+    is-date-separator: bool,
+    date-label: string,
+    is-system: bool,
+    author-name: string,
+    author-color-idx: int,
+    author-letter: string,
+    has-author-avatar: bool,
+    author-avatar: image,
+    show-author-name: bool,
+    show-avatar: bool,
+    is-outgoing: bool,
+    text: string,
+    styled-text: styled-text,
+    time-label: string,
+    is-read: bool,
+    is-edited: bool,
+    is-deleted: bool,
+    is-pinned: bool,
+    reply-author: string,
+    reply-preview: string,
+    forward-from: string,
+    has-file: bool,
+    is-image: bool,
+    is-audio: bool,
+    file-name: string,
+    file-size: string,
+    audio-duration: string,
+    is-audio-playing: bool,
+    is-audio-paused: bool,
+    has-preview: bool,
+    preview-image: image,
+    preview-width: length,
+    preview-height: length,
+    file-downloaded: bool,
+    download-progress: int,
+    reactions-summary: [ReactionData],
+    selected: bool,
+    // Embedded ticket card inside client chat bubble
+    is-ticket-card: bool,
+    ticket-id: string,
+    ticket-number: string,
+    ticket-kind: string,
+    ticket-author: string,
+    ticket-title: string,
+    ticket-deadline: string,
+    ticket-overdue: bool,
+    ticket-status: string,
+    ticket-status-kind: int,
+    ticket-executor-letter: string,
+    ticket-executor-color: int,
+}
+
+export struct TicketItemData {
+    id: string,
+    number: string,
+    title: string,
+    kind-label: string,
+    client-name: string,
+    client-company: string,
+    client-letter: string,
+    client-color-idx: int,
+    executor-name: string,
+    executor-company: string,
+    executor-letter: string,
+    executor-color-idx: int,
+    status-label: string,
+    status-color-kind: int,
+    priority-label: string,
+    priority-kind: int, // 0 low, 1 normal, 2 high
+    created-label: string,
+    deadline-label: string,
+    deadline-date: string,
+    deadline-time: string,
+    deadline-overdue: bool,
+    updated-label: string,
+    unread-count: int,
+    is-watched: bool,
+    is-selected: bool,
+}
+
+export struct TicketOptionData {
+    id: string,
+    label: string,
+}
+
+export struct TicketFileData {
+    id: string,
+    name: string,
+    size-label: string,
+}
+
+export struct TicketMessageData {
+    id: string,
+    message-id: string,
+    is-date-separator: bool,
+    date-label: string,
+    author-name: string,
+    author-letter: string,
+    author-color-idx: int,
+    text: string,
+    time-label: string,
+    is-system: bool,
+    is-outgoing: bool,
+    is-edited: bool,
+    is-deleted: bool,
+    can-edit: bool,
+}
+
+export struct SideMemberData {
+    name: string,
+    role: string,
+    letter: string,
+    color-idx: int,
+    presence-kind: int,
+    is-admin: bool,
+}
+
+export struct SideFileData {
+    month-header: string,
+    is-header: bool,
+    name: string,
+    size-label: string,
+    date-label: string,
+    ext: string,
+    downloaded: bool,
+}
+
+export struct CommonGroupData {
+    chat-key: string,
+    title: string,
+    letter: string,
+    color-idx: int,
+    last-preview: string,
+}
+
+export struct MentionCandidate {
+    name: string,
+    short-name: string,
+    letter: string,
+    color-idx: int,
+}
+
+export struct ToggleItemData {
+    id: string,
+    label: string,
+    enabled: bool,
+}
+
+export struct ClientLineData {
+    id: string,
+    name: string,
+    letter: string,
+    color-idx: int,
+    has-avatar: bool,
+    avatar: image,
+    unread-count: int,
+    active: bool,
+}
+
+export struct SelectableContactData {
+    chat-key: string,
+    title: string,
+    subtitle: string,
+    letter: string,
+    color-idx: int,
+    selected: bool,
+}
+
+export struct ChatSearchResultData {
+    message-id: string,
+    author-name: string,
+    snippet: string,
+    time-label: string,
+}
+
+export struct HostCheckRow {
+    label: string,
+    host-port: string,
+    protocol: string,
+    status-code: int, // 0 = checking, 1 = available, 2 = unavailable
+    status-text: string,
+    detail: string,
+}
+
+export struct DeviceItemData {
+    token: string,
+    name: string,
+    subtitle: string,
+    online: bool,
+    current: bool,
+}

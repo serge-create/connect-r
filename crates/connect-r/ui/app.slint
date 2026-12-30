@@ -1,0 +1,841 @@
+import { Theme } from "theme.slint";
+import {
+    ChatItemData,
+    ChatSearchResultData,
+    ClientLineData,
+    CommonGroupData,
+    DeviceItemData,
+    HostCheckRow,
+    MentionCandidate,
+    MessageItemData,
+    SelectableContactData,
+    SideFileData,
+    SideMemberData,
+    TicketFileData,
+    TicketItemData,
+    TicketMessageData,
+    TicketOptionData,
+} from "types.slint";
+import { LoginScreen } from "screens/login_screen.slint";
+import { MainScreen } from "screens/main_screen.slint";
+import { CheckHostsDialog } from "components/settings_modals.slint";
+import { TestBubbleWindow, TestFeedWindow, TestChatListWindow, TestComposerWindow } from "test_harness.slint";
+
+export {
+    Theme,
+    TestBubbleWindow,
+    TestFeedWindow,
+    TestChatListWindow,
+    TestComposerWindow,
+    ChatItemData,
+    ChatSearchResultData,
+    ClientLineData,
+    CommonGroupData,
+    DeviceItemData,
+    HostCheckRow,
+    MentionCandidate,
+    MessageItemData,
+    SelectableContactData,
+    SideFileData,
+    SideMemberData,
+    TicketFileData,
+    TicketItemData,
+    TicketMessageData,
+    TicketOptionData,
+}
+
+export component MainWindow inherits Window {
+    title: root.window-title;
+    icon: @image-url("assets/app-icon.png");
+    preferred-width: 1280px;
+    preferred-height: 800px;
+    min-width: 741px;
+    min-height: 644px;
+    background: Theme.bg-window;
+    default-font-family: Theme.font-family;
+
+    in property <string> window-title: "Коннект-Р";
+    in property <bool> demo-mode: false;
+    in property <string> app-version: "0.1.0";
+
+    // 0 = login, 1 = main workspace
+    in-out property <int> screen: 0;
+
+    // Login
+    in-out property <string> login-server-url: "https://router.1c-connect.com/";
+    in-out property <string> login-user: "";
+    in-out property <string> login-password: "";
+    in-out property <bool> login-remember: true;
+    in property <bool> login-busy: false;
+    in property <string> login-error: "";
+    in property <string> login-original-user: "";
+    in property <bool> login-original-running: false;
+    in-out property <int> login-auth-tab: 0;
+    in-out property <bool> login-settings-open: false;
+    in-out property <bool> login-lang-menu-open: false;
+
+    // Session / rail
+    in property <string> user-name: "";
+    in property <string> user-login: "";
+    in property <string> user-surname: "";
+    in property <string> user-first-name: "";
+    in property <string> user-patronymic: "";
+    in property <string> user-email: "";
+    in property <string> user-post: "";
+    in property <string> user-dept: "";
+    in property <string> user-phone: "";
+    in property <string> user-birthday: "";
+    in property <string> user-org: "";
+    in property <bool> user-has-avatar: false;
+    in property <image> user-avatar;
+    in property <string> user-letter: "И";
+    in property <int> user-color-idx: 2;
+    in property <int> own-presence-kind: 7;
+    in property <bool> xmpp-connected: false;
+    // 0 Home, 1 Lines, 2 Clients, 3 Tickets, 4 Contacts, 5 Remote, 6 Settings
+    in-out property <int> active-section: 4;
+    in property <int> total-unread: 0;
+    in property <int> lines-unread: 0;
+    in property <int> clients-unread: 0;
+    in property <int> tickets-unread: 0;
+    in property <int> contacts-unread: 0;
+    in property <bool> show-tickets: true;
+    in-out property <string> nav-forced-tooltip: "";
+    in-out property <length> nav-forced-tooltip-y: 70px;
+
+    // Chat list
+    in property <[ChatItemData]> chats;
+    in property <[ClientLineData]> client-lines;
+    in property <string> selected-client-line-name: "";
+    in-out property <string> search-text: "";
+    in-out property <int> active-tab: 0;
+
+    // Active chat header
+    in property <string> active-chat-key: "";
+    in property <string> chat-title: "";
+    in property <string> chat-subtitle: "";
+    in property <string> chat-typing: "";
+    in property <string> chat-avatar-letter: "?";
+    in property <int> chat-avatar-color-idx: 0;
+    in property <bool> chat-has-avatar: false;
+    in property <image> chat-avatar;
+    in property <bool> chat-is-group: false;
+    in property <bool> chat-is-client: false;
+    in property <int> chat-presence-kind: 0;
+    in property <string> connection-banner: "";
+    in property <bool> connection-warning: false;
+    in-out property <bool> chat-search-open: false;
+    in-out property <string> chat-search-text: "";
+    in property <[ChatSearchResultData]> chat-search-results;
+
+    // Pinned
+    in property <string> pinned-preview: "";
+    in property <string> pinned-message-id: "";
+    in property <int> pinned-count: 0;
+
+    // Messages
+    in property <[MessageItemData]> messages;
+    in-out property <string> highlighted-msg-id: "";
+    in property <bool> has-more-history: false;
+    in-out property <bool> selection-mode: false;
+    in property <int> selected-count: 0;
+
+    // Composer
+    in-out property <string> composer-text: "";
+    in property <string> composer-mode-title: "";
+    in property <string> composer-mode-preview: "";
+    in property <bool> is-forward-mode: false;
+    in property <int> upload-progress: -1;
+    in property <string> upload-label: "";
+    in-out property <bool> emoji-open: false;
+    in property <[string]> emoji-items;
+    in property <string> emoji-category-label: "Недавние";
+    in-out property <int> emoji-active-category: 0;
+    in-out property <bool> mentions-open: false;
+    in property <[MentionCandidate]> mentions;
+
+    // Side panel & Inline pickers
+    in-out property <bool> side-panel-open: false;
+    in-out property <int> side-panel-view: 0;
+    in property <[SideMemberData]> side-members;
+    in property <[SideFileData]> side-files;
+    in property <[CommonGroupData]> side-common-groups;
+    in-out property <bool> create-group-open: false;
+    in-out property <bool> forward-picker-open: false;
+    in property <[SelectableContactData]> picker-items;
+    in property <[SelectableContactData]> group-picker-items;
+    in property <int> picker-selected-count: 0;
+
+    // Tickets
+    in property <[TicketItemData]> tickets;
+    in property <[TicketItemData]> home-tickets;
+    in property <[TicketOptionData]> ticket-statuses;
+    in property <[TicketOptionData]> ticket-kinds;
+    in property <[TicketOptionData]> ticket-types;
+    in property <[TicketOptionData]> ticket-channels;
+    in property <[TicketOptionData]> ticket-executors;
+    in property <string> ticket-number: "";
+    in property <string> ticket-created: "";
+    in-out property <string> ticket-title: "";
+    in-out property <string> ticket-status-id: "";
+    in-out property <string> ticket-status: "";
+    in property <int> ticket-status-kind: 0;
+    in-out property <string> ticket-priority-code: "STANDARD";
+    in-out property <string> ticket-priority: "";
+    in property <string> ticket-client: "";
+    in property <string> ticket-line: "";
+    in property <string> ticket-author: "";
+    in-out property <string> ticket-executor-id: "";
+    in-out property <string> ticket-executor: "";
+    in-out property <string> ticket-channel-id: "";
+    in-out property <string> ticket-channel: "";
+    in-out property <string> ticket-type-id: "";
+    in-out property <string> ticket-type: "";
+    in-out property <string> ticket-kind-id: "";
+    in-out property <string> ticket-kind: "";
+    in-out property <string> ticket-duration-hhmm: "00:00";
+    in-out property <string> ticket-deadline: "";
+    in-out property <string> ticket-description: "";
+    in-out property <string> ticket-result: "";
+    in property <bool> ticket-is-subscribed: false;
+    in property <string> ticket-subscription-label: "Не отслеживаю";
+    in property <[TicketFileData]> ticket-files;
+    in property <[TicketMessageData]> ticket-messages;
+    in property <int> ticket-upload-progress: -1;
+    in property <string> ticket-upload-label: "";
+    in-out property <bool> ticket-detail-open: false;
+    in-out property <int> ticket-detail-tab: 0;
+    in-out property <bool> ticket-cols-open: false;
+    in-out property <bool> ticket-filter-open: false;
+    in-out property <bool> ticket-sort-open: false;
+
+    // Create ticket modal state
+    in property <[TicketOptionData]> ticket-create-lines;
+    in property <[TicketOptionData]> ticket-create-clients;
+    in property <[TicketOptionData]> ticket-create-kinds;
+    in property <[TicketOptionData]> ticket-create-types;
+    in-out property <bool> ticket-create-open: false;
+    in-out property <string> ticket-create-line-id: "";
+    in-out property <string> ticket-create-line-name: "";
+    in-out property <string> ticket-create-initiator-id: "";
+    in-out property <string> ticket-create-initiator-name: "";
+    in-out property <string> ticket-create-executor-id: "";
+    in-out property <string> ticket-create-executor-name: "";
+    in-out property <string> ticket-create-kind-id: "";
+    in-out property <string> ticket-create-kind-name: "";
+    in-out property <string> ticket-create-type-id: "";
+    in-out property <string> ticket-create-type-name: "";
+    in-out property <string> ticket-create-channel-id: "";
+    in-out property <string> ticket-create-channel-name: "1С-Коннект";
+    in-out property <string> ticket-create-status-id: "";
+    in-out property <string> ticket-create-status-name: "Новая";
+    in-out property <string> ticket-create-priority-code: "STANDARD";
+    in-out property <string> ticket-create-priority-label: "Стандартный";
+    in-out property <string> ticket-create-summary: "";
+    in-out property <string> ticket-create-description: "";
+    in-out property <string> ticket-create-result: "";
+    in-out property <string> ticket-create-duration-hhmm: "00:00";
+    in-out property <string> ticket-create-deadline: "";
+    in-out property <bool> ticket-create-submitting: false;
+    in-out property <string> ticket-create-validation-error: "";
+
+    // Settings
+    in-out property <int> settings-page: 1;
+    in-out property <int> theme-mode-idx: 1;
+    in-out property <bool> theme-menu-open: false;
+    in-out property <int> light-scheme-idx: 1;
+    in-out property <bool> sound-enabled: true;
+    in-out property <bool> popup-notifications: true;
+    in-out property <bool> minimize-to-tray: false;
+    in-out property <bool> hardware-accel: false;
+    in property <string> active-renderer-label: "software";
+    in-out property <bool> autostart-with-os: false;
+    in-out property <bool> start-minimized: false;
+    in-out property <int> auto-away-idx: 0;
+    in-out property <bool> auto-away-menu-open: false;
+    in-out property <bool> logging-enabled: true;
+    in property <string> logs-dir-display: "";
+    in property <bool> downloads-custom-mode: false;
+    in property <string> downloads-dir-display: "";
+    in-out property <int> auto-download-size-idx: 1;
+    in-out property <bool> auto-download-size-menu-open: false;
+    in-out property <bool> auto-download-line: true;
+    in-out property <bool> auto-download-ticket: true;
+    in-out property <bool> auto-download-personal: true;
+    in-out property <bool> auto-download-group: true;
+    in property <[HostCheckRow]> host-check-items;
+    in property <bool> host-check-running: false;
+    in property <bool> host-check-has-log: false;
+    in property <string> current-device-name: "";
+    in property <string> current-device-subtitle: "";
+    in property <bool> devices-loading: false;
+    in property <string> devices-error: "";
+    in property <[DeviceItemData]> devices;
+    in property <bool> qr-loading: false;
+    in property <bool> qr-has-image: false;
+    in property <image> qr-image;
+    in property <string> qr-error: "";
+    in property <string> qr-ttl-label: "";
+    in property <bool> qr-is-download-mode: false;
+    in-out property <bool> device-confirm-open: false;
+    in property <string> device-confirm-title: "";
+    in property <string> device-confirm-message: "";
+
+    // Popups & Modals & Viewer & Toast
+    in-out property <bool> status-menu-open: false;
+    in-out property <bool> ext-status-dialog-open: false;
+    in-out property <bool> contacts-filter-open: false;
+    in-out property <bool> clients-filter-open: false;
+    in-out property <bool> check-hosts-open: false;
+    in-out property <bool> qr-dialog-open: false;
+    in-out property <bool> logout-dialog-open: false;
+    in-out property <bool> plus-menu-open: false;
+    in-out property <bool> header-menu-open: false;
+    in-out property <bool> chat-ctx-open: false;
+    in-out property <bool> ctx-open: false;
+    in-out property <string> ctx-msg-id: "";
+    in-out property <bool> ctx-is-outgoing: false;
+    in-out property <bool> ctx-is-deleted: false;
+    in-out property <bool> ctx-is-pinned: false;
+    in-out property <length> ctx-x: 640px;
+    in-out property <length> ctx-y: 300px;
+    in-out property <bool> viewer-open: false;
+    in-out property <bool> viewer-loading: false;
+    in-out property <float> viewer-zoom: 1.0;
+    in property <string> viewer-title: "";
+    in property <image> viewer-image;
+    in property <string> toast-text: "";
+    in property <bool> toast-is-error: false;
+
+    // Callbacks
+    callback login-submitted(string, string, string, bool);
+    callback login-from-original();
+    callback select-section(int);
+    callback search-changed(string);
+    callback chat-search-changed(string);
+    callback tab-selected(int);
+    callback client-line-selected(string);
+    callback chat-selected(string);
+    callback refresh-clicked();
+    callback load-older-clicked();
+    callback send-clicked(string);
+    callback attach-clicked();
+    callback cancel-mode-clicked();
+    callback paste-check() -> bool;
+    callback composer-edited(string);
+    callback mention-selected(string);
+    callback reply-message(string);
+    callback jump-to-message(string);
+    callback open-reply-source(string);
+    callback open-forward-source(string);
+    callback edit-message(string);
+    callback forward-message(string);
+    callback copy-message(string);
+    callback delete-message(string);
+    callback pin-message(string);
+    callback react-message(string, string);
+    callback open-file(string);
+    callback cancel-download(string);
+    callback save-file-as(string);
+    callback show-file-in-folder(string);
+    callback open-image(string);
+    callback play-audio(string);
+    callback stop-audio();
+    callback save-viewer-image();
+    callback open-viewer-in-system();
+    callback set-own-presence(int);
+    callback logout-clicked();
+    callback ticket-filter-changed(string, bool);
+    callback ticket-filter-applied(string, int, string, string, string, string, bool);
+    callback home-tickets-filter-selected(string);
+    callback ticket-selected(string);
+    callback ticket-send-reply(string);
+    callback ticket-edit-message(string, string);
+    callback ticket-delete-message(string);
+    callback ticket-download-file(string, string);
+    callback ticket-attach-file();
+    callback ticket-delete-file(string);
+    callback ticket-save-edit(bool);
+    callback ticket-set-shadowing(bool, string);
+    callback ticket-open-client-chat();
+    callback ticket-open-create();
+    callback ticket-create-from-chat();
+    callback ticket-create-from-message(string);
+    callback ticket-create-line-selected(string);
+    callback ticket-create-kind-selected(string);
+    callback ticket-create-search-clients(string, string);
+    callback ticket-create-submitted();
+    callback theme-mode-changed(int);
+    callback light-scheme-changed(int);
+    callback toggle-sound(bool);
+    callback toggle-popup-notifications(bool);
+    callback toggle-minimize-to-tray(bool);
+    callback toggle-hardware-accel(bool);
+    callback toggle-autostart(bool);
+    callback toggle-start-minimized(bool);
+    callback auto-away-changed(int);
+    callback toggle-logging(bool);
+    callback open-logs-folder();
+    callback pick-downloads-dir();
+    callback reset-downloads-dir();
+    callback open-downloads-dir();
+    callback auto-download-size-changed(int);
+    callback toggle-auto-download-line(bool);
+    callback toggle-auto-download-ticket(bool);
+    callback toggle-auto-download-personal(bool);
+    callback toggle-auto-download-group(bool);
+    callback open-check-hosts();
+    callback retry-host-diagnostics();
+    callback download-diagnostics-log();
+    callback load-active-sessions();
+    callback request-terminate-device(string, string);
+    callback request-terminate-all-devices();
+    callback confirm-terminate-devices();
+    callback cancel-terminate-devices();
+    callback open-auth-qr-dialog();
+    callback open-download-qr-dialog();
+    callback refresh-qr-dialog();
+    callback open-mobile-download-link();
+    callback link-clicked(string);
+    callback emoji-category-selected(int);
+    callback emoji-picked(string);
+    callback enter-selection-mode(string);
+    callback toggle-message-select(string);
+    callback copy-selected-clicked();
+    callback forward-selected-clicked();
+    callback cancel-selection-clicked();
+    callback picker-toggle-item(string);
+    callback picker-confirm-clicked();
+    callback close-active-chat();
+    callback copy-text(string);
+
+    public function scroll-to-bottom() { main.scroll-to-bottom(); }
+    public function scroll-to-row(row: int) { main.scroll-to-row(row); }
+    public function preserve-scroll-after-prepend(old-height: length) { main.preserve-scroll-after-prepend(old-height); }
+    public function current-viewport-height() -> length { return main.current-viewport-height(); }
+    public function is-at-bottom() -> bool { return main.is-at-bottom(); }
+    public function scroll-y() -> length { return main.scroll-y(); }
+    public function set-scroll-y(y: length) { main.set-scroll-y(y); }
+    public function scroll-min-y() -> length { return main.scroll-min-y(); }
+    public function focus-lightbox() { main.focus-lightbox(); }
+    public function focus-keys() {
+        if root.screen == 1 {
+            main.focus-keys();
+        } else {
+            root-keys.focus();
+        }
+    }
+    public function try-open-hovered-msg-ctx-menu(px: length, py: length) -> bool {
+        if root.screen == 1 {
+            return main.try-open-hovered-msg-ctx-menu(px, py);
+        }
+        return false;
+    }
+
+    forward-focus: root-keys;
+
+    changed screen => {
+        if root.screen == 1 {
+            main.focus-keys();
+        } else {
+            root-keys.focus();
+        }
+    }
+
+    changed check-hosts-open => {
+        if root.check-hosts-open {
+            root-keys.focus();
+        } else if root.screen == 1 {
+            main.focus-keys();
+        } else {
+            root-keys.focus();
+        }
+    }
+
+    root-keys := FocusScope {
+        width: 100%;
+        height: 100%;
+        init => {
+            if root.screen == 1 {
+                main.focus-keys();
+            } else {
+                self.focus();
+            }
+        }
+        capture-key-pressed(ev) => {
+            if ev.text == Key.Escape {
+                if root.check-hosts-open {
+                    root.check-hosts-open = false;
+                    if root.screen == 1 { main.focus-keys(); } else { root-keys.focus(); }
+                    return accept;
+                }
+                if root.screen == 0 {
+                    if root.login-lang-menu-open {
+                        root.login-lang-menu-open = false;
+                        return accept;
+                    }
+                    if root.login-settings-open {
+                        root.login-settings-open = false;
+                        return accept;
+                    }
+                }
+                if root.screen == 1 {
+                    if root.logout-dialog-open { root.logout-dialog-open = false; main.focus-keys(); return accept; }
+                    if root.device-confirm-open { root.cancel-terminate-devices(); main.focus-keys(); return accept; }
+                    if root.qr-dialog-open { root.qr-dialog-open = false; main.focus-keys(); return accept; }
+                }
+            }
+            return reject;
+        }
+
+    if root.screen == 0: LoginScreen {
+        width: 100%;
+        height: 100%;
+        server-url <=> root.login-server-url;
+        login-text <=> root.login-user;
+        password-text <=> root.login-password;
+        remember-me <=> root.login-remember;
+        busy: root.login-busy;
+        error-text: root.login-error;
+        original-session-login: root.login-original-user;
+        original-running: root.login-original-running;
+        auth-tab <=> root.login-auth-tab;
+        settings-open <=> root.login-settings-open;
+        lang-menu-open <=> root.login-lang-menu-open;
+        theme-mode-idx <=> root.theme-mode-idx;
+        autostart-with-os <=> root.autostart-with-os;
+        start-minimized <=> root.start-minimized;
+        check-hosts-open <=> root.check-hosts-open;
+        login-submitted(url, user, pass, rem) => { root.login-submitted(url, user, pass, rem); }
+        login-from-original => { root.login-from-original(); }
+        theme-mode-changed(idx) => { root.theme-mode-changed(idx); }
+        toggle-autostart(v) => { root.toggle-autostart(v); }
+        toggle-start-minimized(v) => { root.toggle-start-minimized(v); }
+        open-check-hosts => { root.open-check-hosts(); }
+    }
+
+    main := MainScreen {
+        visible: root.screen == 1;
+        width: 100%;
+        height: 100%;
+        demo-mode: root.demo-mode;
+        app-version: root.app-version;
+        user-name: root.user-name;
+        user-login: root.user-login;
+        user-surname: root.user-surname;
+        user-first-name: root.user-first-name;
+        user-patronymic: root.user-patronymic;
+        user-email: root.user-email;
+        user-post: root.user-post;
+        user-dept: root.user-dept;
+        user-phone: root.user-phone;
+        user-birthday: root.user-birthday;
+        user-org: root.user-org;
+        user-has-avatar: root.user-has-avatar;
+        user-avatar: root.user-avatar;
+        user-letter: root.user-letter;
+        user-color-idx: root.user-color-idx;
+        own-presence-kind: root.own-presence-kind;
+        xmpp-connected: root.xmpp-connected;
+        active-section <=> root.active-section;
+        total-unread: root.total-unread;
+        lines-unread: root.lines-unread;
+        clients-unread: root.clients-unread;
+        tickets-unread: root.tickets-unread;
+        contacts-unread: root.contacts-unread;
+        show-tickets: root.show-tickets;
+        nav-forced-tooltip <=> root.nav-forced-tooltip;
+        nav-forced-tooltip-y <=> root.nav-forced-tooltip-y;
+        chats: root.chats;
+        client-lines: root.client-lines;
+        selected-client-line-name: root.selected-client-line-name;
+        search-text <=> root.search-text;
+        active-tab: root.active-tab;
+        active-chat-key: root.active-chat-key;
+        chat-title: root.chat-title;
+        chat-subtitle: root.chat-subtitle;
+        chat-typing: root.chat-typing;
+        chat-avatar-letter: root.chat-avatar-letter;
+        chat-avatar-color-idx: root.chat-avatar-color-idx;
+        chat-has-avatar: root.chat-has-avatar;
+        chat-avatar: root.chat-avatar;
+        chat-is-group: root.chat-is-group;
+        chat-is-client: root.chat-is-client;
+        chat-presence-kind: root.chat-presence-kind;
+        connection-banner: root.connection-banner;
+        connection-warning: root.connection-warning;
+        chat-search-open <=> root.chat-search-open;
+        chat-search-text <=> root.chat-search-text;
+        chat-search-results: root.chat-search-results;
+        pinned-preview: root.pinned-preview;
+        pinned-message-id: root.pinned-message-id;
+        pinned-count: root.pinned-count;
+        messages: root.messages;
+        highlighted-msg-id <=> root.highlighted-msg-id;
+        has-more-history: root.has-more-history;
+        selection-mode <=> root.selection-mode;
+        selected-count: root.selected-count;
+        composer-text <=> root.composer-text;
+        composer-mode-title: root.composer-mode-title;
+        composer-mode-preview: root.composer-mode-preview;
+        is-forward-mode: root.is-forward-mode;
+        upload-progress: root.upload-progress;
+        upload-label: root.upload-label;
+        emoji-open <=> root.emoji-open;
+        emoji-items: root.emoji-items;
+        emoji-category-label: root.emoji-category-label;
+        emoji-active-category <=> root.emoji-active-category;
+        mentions-open <=> root.mentions-open;
+        mentions: root.mentions;
+        side-panel-open <=> root.side-panel-open;
+        side-panel-view <=> root.side-panel-view;
+        side-members: root.side-members;
+        side-files: root.side-files;
+        side-common-groups: root.side-common-groups;
+        create-group-open <=> root.create-group-open;
+        forward-picker-open <=> root.forward-picker-open;
+        picker-items: root.picker-items;
+        group-picker-items: root.group-picker-items;
+        picker-selected-count: root.picker-selected-count;
+        tickets: root.tickets;
+        home-tickets: root.home-tickets;
+        ticket-statuses: root.ticket-statuses;
+        ticket-kinds: root.ticket-kinds;
+        ticket-types: root.ticket-types;
+        ticket-channels: root.ticket-channels;
+        ticket-executors: root.ticket-executors;
+        ticket-number: root.ticket-number;
+        ticket-created: root.ticket-created;
+        ticket-title <=> root.ticket-title;
+        ticket-status-id <=> root.ticket-status-id;
+        ticket-status <=> root.ticket-status;
+        ticket-status-kind: root.ticket-status-kind;
+        ticket-priority-code <=> root.ticket-priority-code;
+        ticket-priority <=> root.ticket-priority;
+        ticket-client: root.ticket-client;
+        ticket-line: root.ticket-line;
+        ticket-author: root.ticket-author;
+        ticket-executor-id <=> root.ticket-executor-id;
+        ticket-executor <=> root.ticket-executor;
+        ticket-channel-id <=> root.ticket-channel-id;
+        ticket-channel <=> root.ticket-channel;
+        ticket-type-id <=> root.ticket-type-id;
+        ticket-type <=> root.ticket-type;
+        ticket-kind-id <=> root.ticket-kind-id;
+        ticket-kind <=> root.ticket-kind;
+        ticket-duration-hhmm <=> root.ticket-duration-hhmm;
+        ticket-deadline <=> root.ticket-deadline;
+        ticket-description <=> root.ticket-description;
+        ticket-result <=> root.ticket-result;
+        ticket-is-subscribed: root.ticket-is-subscribed;
+        ticket-subscription-label: root.ticket-subscription-label;
+        ticket-files: root.ticket-files;
+        ticket-messages: root.ticket-messages;
+        ticket-upload-progress: root.ticket-upload-progress;
+        ticket-upload-label: root.ticket-upload-label;
+        ticket-detail-open <=> root.ticket-detail-open;
+        ticket-detail-tab <=> root.ticket-detail-tab;
+        ticket-cols-open <=> root.ticket-cols-open;
+        ticket-filter-open <=> root.ticket-filter-open;
+        ticket-sort-open <=> root.ticket-sort-open;
+        ticket-create-lines: root.ticket-create-lines;
+        ticket-create-clients: root.ticket-create-clients;
+        ticket-create-kinds: root.ticket-create-kinds;
+        ticket-create-types: root.ticket-create-types;
+        ticket-create-open <=> root.ticket-create-open;
+        ticket-create-line-id <=> root.ticket-create-line-id;
+        ticket-create-line-name <=> root.ticket-create-line-name;
+        ticket-create-initiator-id <=> root.ticket-create-initiator-id;
+        ticket-create-initiator-name <=> root.ticket-create-initiator-name;
+        ticket-create-executor-id <=> root.ticket-create-executor-id;
+        ticket-create-executor-name <=> root.ticket-create-executor-name;
+        ticket-create-kind-id <=> root.ticket-create-kind-id;
+        ticket-create-kind-name <=> root.ticket-create-kind-name;
+        ticket-create-type-id <=> root.ticket-create-type-id;
+        ticket-create-type-name <=> root.ticket-create-type-name;
+        ticket-create-channel-id <=> root.ticket-create-channel-id;
+        ticket-create-channel-name <=> root.ticket-create-channel-name;
+        ticket-create-status-id <=> root.ticket-create-status-id;
+        ticket-create-status-name <=> root.ticket-create-status-name;
+        ticket-create-priority-code <=> root.ticket-create-priority-code;
+        ticket-create-priority-label <=> root.ticket-create-priority-label;
+        ticket-create-summary <=> root.ticket-create-summary;
+        ticket-create-description <=> root.ticket-create-description;
+        ticket-create-result <=> root.ticket-create-result;
+        ticket-create-duration-hhmm <=> root.ticket-create-duration-hhmm;
+        ticket-create-deadline <=> root.ticket-create-deadline;
+        ticket-create-submitting <=> root.ticket-create-submitting;
+        ticket-create-validation-error <=> root.ticket-create-validation-error;
+        settings-page <=> root.settings-page;
+        theme-mode-idx <=> root.theme-mode-idx;
+        theme-menu-open <=> root.theme-menu-open;
+        light-scheme-idx <=> root.light-scheme-idx;
+        sound-enabled <=> root.sound-enabled;
+        popup-notifications <=> root.popup-notifications;
+        minimize-to-tray <=> root.minimize-to-tray;
+        hardware-accel <=> root.hardware-accel;
+        active-renderer-label: root.active-renderer-label;
+        autostart-with-os <=> root.autostart-with-os;
+        start-minimized <=> root.start-minimized;
+        auto-away-idx <=> root.auto-away-idx;
+        auto-away-menu-open <=> root.auto-away-menu-open;
+        logging-enabled <=> root.logging-enabled;
+        logs-dir-display: root.logs-dir-display;
+        downloads-custom-mode: root.downloads-custom-mode;
+        downloads-dir-display: root.downloads-dir-display;
+        auto-download-size-idx <=> root.auto-download-size-idx;
+        auto-download-size-menu-open <=> root.auto-download-size-menu-open;
+        auto-download-line <=> root.auto-download-line;
+        auto-download-ticket <=> root.auto-download-ticket;
+        auto-download-personal <=> root.auto-download-personal;
+        auto-download-group <=> root.auto-download-group;
+        current-device-name: root.current-device-name;
+        current-device-subtitle: root.current-device-subtitle;
+        devices-loading: root.devices-loading;
+        devices-error: root.devices-error;
+        devices: root.devices;
+        qr-loading: root.qr-loading;
+        qr-has-image: root.qr-has-image;
+        qr-image: root.qr-image;
+        qr-error: root.qr-error;
+        qr-ttl-label: root.qr-ttl-label;
+        qr-is-download-mode: root.qr-is-download-mode;
+        device-confirm-open <=> root.device-confirm-open;
+        device-confirm-title: root.device-confirm-title;
+        device-confirm-message: root.device-confirm-message;
+        status-menu-open <=> root.status-menu-open;
+        ext-status-dialog-open <=> root.ext-status-dialog-open;
+        contacts-filter-open <=> root.contacts-filter-open;
+        clients-filter-open <=> root.clients-filter-open;
+        check-hosts-open <=> root.check-hosts-open;
+        qr-dialog-open <=> root.qr-dialog-open;
+        logout-dialog-open <=> root.logout-dialog-open;
+        plus-menu-open <=> root.plus-menu-open;
+        header-menu-open <=> root.header-menu-open;
+        chat-ctx-open <=> root.chat-ctx-open;
+        ctx-open <=> root.ctx-open;
+        ctx-msg-id <=> root.ctx-msg-id;
+        ctx-is-outgoing <=> root.ctx-is-outgoing;
+        ctx-is-deleted <=> root.ctx-is-deleted;
+        ctx-is-pinned <=> root.ctx-is-pinned;
+        ctx-x <=> root.ctx-x;
+        ctx-y <=> root.ctx-y;
+        viewer-open <=> root.viewer-open;
+        viewer-loading <=> root.viewer-loading;
+        viewer-zoom <=> root.viewer-zoom;
+        viewer-title: root.viewer-title;
+        viewer-image: root.viewer-image;
+        toast-text: root.toast-text;
+        toast-is-error: root.toast-is-error;
+
+        select-section(idx) => { root.select-section(idx); }
+        search-changed(q) => { root.search-changed(q); }
+        chat-search-changed(q) => { root.chat-search-changed(q); }
+        tab-selected(t) => { root.tab-selected(t); }
+        client-line-selected(id) => { root.client-line-selected(id); }
+        chat-selected(k) => { root.chat-selected(k); }
+        load-older-clicked => { root.load-older-clicked(); }
+        send-clicked(t) => { root.send-clicked(t); }
+        attach-clicked => { root.attach-clicked(); }
+        cancel-mode-clicked => { root.cancel-mode-clicked(); }
+        paste-check => { return root.paste-check(); }
+        composer-edited(t) => { root.composer-edited(t); }
+        mention-selected(n) => { root.mention-selected(n); }
+        reply-message(id) => { root.reply-message(id); }
+        jump-to-message(id) => { root.jump-to-message(id); }
+        open-reply-source(id) => { root.open-reply-source(id); }
+        open-forward-source(id) => { root.open-forward-source(id); }
+        edit-message(id) => { root.edit-message(id); }
+        forward-message(id) => { root.forward-message(id); }
+        copy-message(id) => { root.copy-message(id); }
+        delete-message(id) => { root.delete-message(id); }
+        pin-message(id) => { root.pin-message(id); }
+        react-message(id, em) => { root.react-message(id, em); }
+        open-file(id) => { root.open-file(id); }
+        cancel-download(id) => { root.cancel-download(id); }
+        save-file-as(id) => { root.save-file-as(id); }
+        show-file-in-folder(id) => { root.show-file-in-folder(id); }
+        open-image(id) => { root.open-image(id); }
+        play-audio(id) => { root.play-audio(id); }
+        stop-audio => { root.stop-audio(); }
+        save-viewer-image => { root.save-viewer-image(); }
+        open-viewer-in-system => { root.open-viewer-in-system(); }
+        set-own-presence(p) => { root.set-own-presence(p); }
+        logout-clicked => { root.logout-clicked(); }
+        ticket-filter-changed(s, o) => { root.ticket-filter-changed(s, o); }
+        ticket-filter-applied(q, sp, pr, ch, kd, ty, su) => { root.ticket-filter-applied(q, sp, pr, ch, kd, ty, su); }
+        home-tickets-filter-selected(opt) => { root.home-tickets-filter-selected(opt); }
+        ticket-selected(id) => { root.ticket-selected(id); }
+        ticket-send-reply(t) => { root.ticket-send-reply(t); }
+        ticket-edit-message(mid, txt) => { root.ticket-edit-message(mid, txt); }
+        ticket-delete-message(mid) => { root.ticket-delete-message(mid); }
+        ticket-download-file(fid, fname) => { root.ticket-download-file(fid, fname); }
+        ticket-attach-file() => { root.ticket-attach-file(); }
+        ticket-delete-file(fid) => { root.ticket-delete-file(fid); }
+        ticket-save-edit(ca) => { root.ticket-save-edit(ca); }
+        ticket-set-shadowing(sub, st) => { root.ticket-set-shadowing(sub, st); }
+        ticket-open-client-chat => { root.ticket-open-client-chat(); }
+        ticket-open-create => { root.ticket-open-create(); }
+        ticket-create-from-chat => { root.ticket-create-from-chat(); }
+        ticket-create-from-message(id) => { root.ticket-create-from-message(id); }
+        ticket-create-line-selected(lid) => { root.ticket-create-line-selected(lid); }
+        ticket-create-kind-selected(kid) => { root.ticket-create-kind-selected(kid); }
+        ticket-create-search-clients(lid, q) => { root.ticket-create-search-clients(lid, q); }
+        ticket-create-submitted => { root.ticket-create-submitted(); }
+        theme-mode-changed(idx) => { root.theme-mode-changed(idx); }
+        light-scheme-changed(idx) => { root.light-scheme-changed(idx); }
+        toggle-sound(v) => { root.toggle-sound(v); }
+        toggle-popup-notifications(v) => { root.toggle-popup-notifications(v); }
+        toggle-minimize-to-tray(v) => { root.toggle-minimize-to-tray(v); }
+        toggle-hardware-accel(v) => { root.toggle-hardware-accel(v); }
+        toggle-autostart(v) => { root.toggle-autostart(v); }
+        toggle-start-minimized(v) => { root.toggle-start-minimized(v); }
+        auto-away-changed(idx) => { root.auto-away-changed(idx); }
+        toggle-logging(v) => { root.toggle-logging(v); }
+        open-logs-folder => { root.open-logs-folder(); }
+        pick-downloads-dir => { root.pick-downloads-dir(); }
+        reset-downloads-dir => { root.reset-downloads-dir(); }
+        open-downloads-dir => { root.open-downloads-dir(); }
+        auto-download-size-changed(idx) => { root.auto-download-size-changed(idx); }
+        toggle-auto-download-line(v) => { root.toggle-auto-download-line(v); }
+        toggle-auto-download-ticket(v) => { root.toggle-auto-download-ticket(v); }
+        toggle-auto-download-personal(v) => { root.toggle-auto-download-personal(v); }
+        toggle-auto-download-group(v) => { root.toggle-auto-download-group(v); }
+        open-check-hosts => { root.open-check-hosts(); }
+        load-active-sessions => { root.load-active-sessions(); }
+        request-terminate-device(tok, nm) => { root.request-terminate-device(tok, nm); }
+        request-terminate-all-devices => { root.request-terminate-all-devices(); }
+        confirm-terminate-devices => { root.confirm-terminate-devices(); }
+        cancel-terminate-devices => { root.cancel-terminate-devices(); }
+        open-auth-qr-dialog => { root.open-auth-qr-dialog(); }
+        open-download-qr-dialog => { root.open-download-qr-dialog(); }
+        refresh-qr-dialog => { root.refresh-qr-dialog(); }
+        open-mobile-download-link => { root.open-mobile-download-link(); }
+        link-clicked(url) => { root.link-clicked(url); }
+        emoji-category-selected(idx) => { root.emoji-category-selected(idx); }
+        emoji-picked(em) => { root.emoji-picked(em); }
+        enter-selection-mode(id) => { root.enter-selection-mode(id); }
+        toggle-message-select(id) => { root.toggle-message-select(id); }
+        copy-selected-clicked => { root.copy-selected-clicked(); }
+        forward-selected-clicked => { root.forward-selected-clicked(); }
+        cancel-selection-clicked => { root.cancel-selection-clicked(); }
+        picker-toggle-item(k) => { root.picker-toggle-item(k); }
+        picker-confirm-clicked => { root.picker-confirm-clicked(); }
+        close-active-chat => { root.close-active-chat(); }
+        copy-text(t) => { root.copy-text(t); }
+    }
+
+    // Shared CheckHostsDialog overlay accessible from BOTH LoginScreen (AuthSettingsDialog) and MainScreen (SettingsScreen)
+    CheckHostsDialog {
+        width: 100%;
+        height: 100%;
+        open <=> root.check-hosts-open;
+        checking: root.host-check-running;
+        items: root.host-check-items;
+        has-log: root.host-check-has-log;
+        closed => { root.check-hosts-open = false; }
+        retry-clicked => { root.retry-host-diagnostics(); }
+        download-log-clicked => { root.download-diagnostics-log(); }
+    }
+    }
+}

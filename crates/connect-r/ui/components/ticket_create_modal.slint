@@ -1,0 +1,1119 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TicketOptionData } from "../types.slint";
+import { EditableTextInput } from "editable_text_input.slint";
+
+export component TicketCreateModal inherits Rectangle {
+    in property <[TicketOptionData]> create-lines;
+    in property <[TicketOptionData]> create-clients;
+    in property <[TicketOptionData]> create-kinds;
+    in property <[TicketOptionData]> create-types;
+    in property <[TicketOptionData]> ticket-channels;
+    in property <[TicketOptionData]> ticket-executors;
+
+    in-out property <bool> create-open: false;
+    in-out property <string> line-id: "";
+    in-out property <string> line-name: "";
+    in-out property <string> initiator-id: "";
+    in-out property <string> initiator-name: "";
+    in-out property <string> executor-id: "";
+    in-out property <string> executor-name: "";
+    in-out property <string> kind-id: "";
+    in-out property <string> kind-name: "";
+    in-out property <string> type-id: "";
+    in-out property <string> type-name: "";
+    in-out property <string> channel-id: "";
+    in-out property <string> channel-name: "1С-Коннект";
+    in-out property <string> status-id: "";
+    in-out property <string> status-name: "Новая";
+    in-out property <string> priority-code: "STANDARD";
+    in-out property <string> priority-label: "Стандартный";
+    in-out property <string> summary: "";
+    in-out property <string> description: "";
+    in-out property <string> result: "";
+    in-out property <string> duration-hhmm: "00:00";
+    in-out property <string> deadline: "";
+    in-out property <string> client-search-query: "";
+    in-out property <string> validation-error: "";
+    in-out property <bool> submitting: false;
+
+    // 0 closed, 1 line, 2 client(searchable), 3 executor, 4 priority, 5 kind, 6 type, 7 channel
+    in-out property <int> picker-kind: 0;
+
+    callback line-selected(string);
+    callback kind-selected(string);
+    callback search-clients(string, string);
+    callback submit-create();
+
+    property <bool> has-line: root.line-id != "";
+    property <bool> has-kind: root.kind-id != "";
+    property <bool> kind-enabled: root.has-line && root.create-kinds.length > 0;
+    property <bool> type-enabled: root.has-kind && root.create-types.length > 0;
+    property <length> modal-w: min(root.width - 24px, 1120px);
+    property <length> modal-h: min(root.height - 24px, 640px);
+    property <length> left-col-w: min(460px, max(255px, (root.modal-w - 36px) * 0.44));
+    property <length> param-label-w: root.left-col-w < 360px ? 104px : 136px;
+
+    z: 85;
+    background: Theme.bg-dialog-backdrop;
+    TouchArea {} // block clicks underneath
+
+    Rectangle {
+        width: root.modal-w;
+        height: root.modal-h;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-window;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: Theme.shadow-lg;
+        clip: true;
+
+        VerticalLayout {
+            width: 100%;
+            height: 100%;
+            spacing: 0;
+
+            // Modal Header
+            Rectangle {
+                height: 54px;
+                background: Theme.bg-header;
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-3;
+                    spacing: Theme.space-3;
+
+                    Text {
+                        text: "Создание заявки";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Status badge ("Новая")
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 30px;
+                            width: max(88px, st-txt.preferred-width + 24px);
+                            border-radius: Theme.radius-sm;
+                            background: Theme.bg-panel;
+                            border-width: 1px;
+                            border-color: Theme.ticket-status-color(0);
+                            st-txt := Text {
+                                text: root.status-name != "" ? root.status-name : "Новая";
+                                color: Theme.ticket-status-color(0);
+                                font-size: Theme.font-sm;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    // Close X
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: close-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                            Text {
+                                text: "×";
+                                color: close-t.has-hover ? Theme.text-primary : Theme.text-secondary;
+                                font-size: 20px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            close-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.picker-kind = 0;
+                                    root.validation-error = "";
+                                    root.create-open = false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border-default; }
+
+            // Two-column body (Left: Parameters with cascading dependencies, Right: Subject/Description/Result)
+            HorizontalLayout {
+                vertical-stretch: 1;
+                padding: Theme.space-3;
+                spacing: Theme.space-3;
+
+                // Left Card: Parameters
+                Rectangle {
+                    width: root.left-col-w;
+                    horizontal-stretch: 0;
+                    border-radius: Theme.radius-md;
+                    background: Theme.bg-panel;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    clip: true;
+
+                    VerticalLayout {
+                        spacing: 0;
+
+                        Rectangle {
+                            height: 40px;
+                            background: Theme.transparent-color;
+                            HorizontalLayout {
+                                padding-left: Theme.space-4;
+                                padding-right: Theme.space-4;
+                                Text {
+                                    text: "Параметры заявки";
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-md;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border-default; }
+
+                        Rectangle {
+                            vertical-stretch: 1;
+                            clip: true;
+                            Flickable {
+                                width: 100%;
+                                height: 100%;
+                                content-width: self.width;
+                                content-height: left-vl.preferred-height;
+
+                            left-vl := VerticalLayout {
+                                width: parent.width;
+                                padding: Theme.space-4;
+                                spacing: 10px;
+                                alignment: start;
+
+                                // 1. Линия*
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        width: root.param-label-w;
+                                        alignment: start;
+                                        spacing: 2px;
+                                        Text { text: "Линия"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                        Text { text: "*"; color: Theme.text-danger; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: line-t.has-hover ? Theme.border-hover : Theme.border-default;
+                                        background: Theme.bg-input;
+                                        Text {
+                                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                                            text: root.line-name != "" ? root.line-name : "Выберите линию…";
+                                            color: root.line-name != "" ? Theme.text-primary : Theme.text-muted;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center; overflow: elide;
+                                        }
+                                        Image {
+                                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                                            image-fit: contain;
+                                        }
+                                        line-t := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.validation-error = "";
+                                                root.picker-kind = 1;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 2. Заказчик* (enabled after selecting Линия*)
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        width: root.param-label-w;
+                                        alignment: start;
+                                        spacing: 2px;
+                                        Text { text: "Заказчик"; color: root.has-line ? Theme.text-secondary : Theme.text-muted; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                        Text { text: "*"; color: root.has-line ? Theme.text-danger : Theme.text-muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: (root.has-line && client-t.has-hover) ? Theme.border-hover : Theme.border-default;
+                                        background: root.has-line ? Theme.bg-input : Theme.bg-input-readonly;
+                                        opacity: root.has-line ? 1.0 : 0.7;
+                                        Text {
+                                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                                            text: !root.has-line ? "Сначала выберите линию"
+                                                : (root.initiator-name != "" ? root.initiator-name : "Найти и выбрать заказчика…");
+                                            color: root.has-line && root.initiator-name != "" ? Theme.text-primary : Theme.text-muted;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center; overflow: elide;
+                                        }
+                                        Image {
+                                            width: 13px; height: 13px; x: parent.width - 21px; y: 10px;
+                                            source: Theme.dark-mode ? @image-url("../assets/ui/search-dark.png") : @image-url("../assets/ui/search-light.png");
+                                            image-fit: contain;
+                                            opacity: root.has-line ? 0.8 : 0.4;
+                                        }
+                                        client-t := TouchArea {
+                                            enabled: root.has-line;
+                                            mouse-cursor: root.has-line ? pointer : default;
+                                            clicked => {
+                                                root.validation-error = "";
+                                                root.client-search-query = "";
+                                                root.search-clients(root.line-id, "");
+                                                root.picker-kind = 2;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 3. Исполнитель* (enabled after selecting Линия*, defaults to current user)
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        width: root.param-label-w;
+                                        alignment: start;
+                                        spacing: 2px;
+                                        Text { text: "Исполнитель"; color: root.has-line ? Theme.text-secondary : Theme.text-muted; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                        Text { text: "*"; color: root.has-line ? Theme.text-danger : Theme.text-muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: (root.has-line && exec-t.has-hover) ? Theme.border-hover : Theme.border-default;
+                                        background: root.has-line ? Theme.bg-input : Theme.bg-input-readonly;
+                                        opacity: root.has-line ? 1.0 : 0.7;
+                                        Text {
+                                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                                            text: !root.has-line
+                                                ? (root.executor-name != "" ? root.executor-name : "Сначала выберите линию")
+                                                : (root.executor-name != "" ? root.executor-name : "Выберите исполнителя…");
+                                            color: root.has-line && root.executor-name != "" ? Theme.text-primary : Theme.text-muted;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center; overflow: elide;
+                                        }
+                                        Image {
+                                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                                            image-fit: contain;
+                                            opacity: root.has-line ? 1.0 : 0.4;
+                                        }
+                                        exec-t := TouchArea {
+                                            enabled: root.has-line;
+                                            mouse-cursor: root.has-line ? pointer : default;
+                                            clicked => {
+                                                root.validation-error = "";
+                                                root.picker-kind = 3;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                                // 4. Услуга* (enabled after selecting Линия*, filtered by line)
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        width: root.param-label-w;
+                                        alignment: start;
+                                        spacing: 2px;
+                                        Text { text: "Услуга"; color: root.kind-enabled ? Theme.text-secondary : Theme.text-muted; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                        Text { text: "*"; color: root.kind-enabled ? Theme.text-danger : Theme.text-muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: (root.kind-enabled && kind-t.has-hover) ? Theme.border-hover : Theme.border-default;
+                                        background: root.kind-enabled ? Theme.bg-input : Theme.bg-input-readonly;
+                                        opacity: root.kind-enabled ? 1.0 : 0.7;
+                                        Text {
+                                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                                            text: !root.has-line ? "Сначала выберите линию"
+                                                : (root.create-kinds.length == 0 ? "Нет вариантов для выбора"
+                                                    : (root.kind-name != "" ? root.kind-name : "Выберите услугу…"));
+                                            color: root.kind-enabled && root.kind-name != "" ? Theme.text-primary : Theme.text-muted;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center; overflow: elide;
+                                        }
+                                        Image {
+                                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                                            image-fit: contain;
+                                            opacity: root.kind-enabled ? 1.0 : 0.4;
+                                        }
+                                        kind-t := TouchArea {
+                                            enabled: root.kind-enabled;
+                                            mouse-cursor: root.kind-enabled ? pointer : default;
+                                            clicked => {
+                                                root.validation-error = "";
+                                                root.picker-kind = 5;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 5. Вид работ* (filtered by kind.types, enabled after selecting Услуга* when options exist)
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        width: root.param-label-w;
+                                        alignment: start;
+                                        spacing: 2px;
+                                        Text { text: "Вид работ"; color: root.type-enabled ? Theme.text-secondary : Theme.text-muted; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                        Text { text: "*"; color: root.type-enabled ? Theme.text-danger : Theme.text-muted; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: (root.type-enabled && type-t.has-hover) ? Theme.border-hover : Theme.border-default;
+                                        background: root.type-enabled ? Theme.bg-input : Theme.bg-input-readonly;
+                                        opacity: root.type-enabled ? 1.0 : 0.7;
+                                        Text {
+                                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                                            text: !root.has-kind ? "Сначала выберите услугу"
+                                                : (root.create-types.length == 0 ? "Нет вариантов для выбора"
+                                                    : (root.type-name != "" ? root.type-name : "Выберите вид работ…"));
+                                            color: root.type-enabled && root.type-name != "" ? Theme.text-primary : Theme.text-muted;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center; overflow: elide;
+                                        }
+                                        Image {
+                                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                                            image-fit: contain;
+                                            opacity: root.type-enabled ? 1.0 : 0.4;
+                                        }
+                                        type-t := TouchArea {
+                                            enabled: root.type-enabled;
+                                            mouse-cursor: root.type-enabled ? pointer : default;
+                                            clicked => {
+                                                root.validation-error = "";
+                                                root.picker-kind = 6;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 6. Канал* (defaults to 1С-Коннект)
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    HorizontalLayout {
+                                        width: root.param-label-w;
+                                        alignment: start;
+                                        spacing: 2px;
+                                        Text { text: "Канал"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                        Text { text: "*"; color: Theme.text-danger; font-size: Theme.font-sm; font-weight: 600; vertical-alignment: center; }
+                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: ch-t.has-hover ? Theme.border-hover : Theme.border-default;
+                                        background: Theme.bg-input;
+                                        Text {
+                                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                                            text: root.channel-name != "" ? root.channel-name : "Выберите канал…";
+                                            color: root.channel-name != "" ? Theme.text-primary : Theme.text-muted;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center; overflow: elide;
+                                        }
+                                        Image {
+                                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                                            image-fit: contain;
+                                        }
+                                        ch-t := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.validation-error = "";
+                                                root.picker-kind = 7;
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // 7. Приоритет (defaults to Стандартный)
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    Text { width: root.param-label-w; text: "Приоритет"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: pr-t.has-hover ? Theme.border-hover : Theme.border-default;
+                                        background: Theme.bg-input;
+                                        Image {
+                                            x: 10px; y: 11px; width: 12px; height: 12px;
+                                            source: root.priority-code == "HIGH"
+                                                ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-high-dark.png") : @image-url("../assets/ui/t-prio-high-light.png"))
+                                                : root.priority-code == "LOW"
+                                                ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-low-dark.png") : @image-url("../assets/ui/t-prio-low-light.png"))
+                                                : (Theme.dark-mode ? @image-url("../assets/ui/t-prio-std-dark.png") : @image-url("../assets/ui/t-prio-std-light.png"));
+                                            image-fit: contain;
+                                        }
+                                        Text {
+                                            x: 28px; width: max(0px, parent.width - 50px); height: parent.height;
+                                            text: root.priority-label != "" ? root.priority-label : "Стандартный";
+                                            color: Theme.text-primary; font-size: Theme.font-sm;
+                                            vertical-alignment: center; overflow: elide;
+                                        }
+                                        Image {
+                                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                                            image-fit: contain;
+                                        }
+                                        pr-t := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.picker-kind = 4; }
+                                        }
+                                    }
+                                }
+
+                                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                                // 8. Срок исполнения
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    Text { width: root.param-label-w; text: "Срок исполнения"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: dl-in.input-focused ? Theme.border-active : Theme.border-default;
+                                        background: Theme.bg-input;
+                                        clip: true;
+                                        dl-in := EditableTextInput {
+                                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                                            text <=> root.deadline;
+                                            font-size: Theme.font-sm;
+                                        }
+                                        if root.deadline == "": Text {
+                                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                                            text: "ДД.ММ.ГГГГ ЧЧ:ММ";
+                                            color: Theme.text-muted; font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+
+                                // 9. Длительность работы
+                                HorizontalLayout {
+                                    height: 34px;
+                                    spacing: 10px;
+                                    Text { width: root.param-label-w; text: "Длительность"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 34px;
+                                        border-radius: Theme.radius-sm;
+                                        border-width: 1px;
+                                        border-color: dur-in.input-focused ? Theme.border-active : Theme.border-default;
+                                        background: Theme.bg-input;
+                                        clip: true;
+                                        dur-in := EditableTextInput {
+                                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                                            text <=> root.duration-hhmm;
+                                            font-size: Theme.font-sm;
+                                        }
+                                        if root.duration-hhmm == "": Text {
+                                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                                            text: "00:00";
+                                            color: Theme.text-muted; font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                    }
+                                }
+                            }
+                            }
+                        }
+                    }
+                }
+
+                // Right Card: Subject, Description, Result
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: Theme.radius-md;
+                    background: Theme.bg-panel;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    clip: true;
+
+                    VerticalLayout {
+                        spacing: 0;
+
+                        Rectangle {
+                            height: 40px;
+                            background: Theme.transparent-color;
+                            HorizontalLayout {
+                                padding-left: Theme.space-4;
+                                padding-right: Theme.space-4;
+                                Text {
+                                    text: "Содержание заявки";
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-md;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: Theme.border-default; }
+
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            padding: Theme.space-4;
+                            spacing: 12px;
+
+                            // Тема
+                            VerticalLayout {
+                                vertical-stretch: 0;
+                                alignment: start;
+                                spacing: 4px;
+                                Text { vertical-stretch: 0; text: "Тема"; color: Theme.text-secondary; font-size: Theme.font-xs; font-weight: 500; }
+                                Rectangle {
+                                    height: 38px;
+                                    border-radius: Theme.radius-sm;
+                                    border-width: 1px;
+                                    border-color: c-title.input-focused ? Theme.border-active : Theme.border-default;
+                                    background: Theme.bg-input;
+                                    clip: true;
+                                    c-title := EditableTextInput {
+                                        x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                                        text <=> root.summary;
+                                        font-size: Theme.font-md;
+                                    }
+                                    if root.summary == "": Text {
+                                        x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                                        text: "Кратко опишите суть обращения…";
+                                        color: Theme.text-muted; font-size: Theme.font-md;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
+                            }
+
+                            // Описание
+                            VerticalLayout {
+                                vertical-stretch: 2;
+                                spacing: 4px;
+                                Text { vertical-stretch: 0; text: "Описание"; color: Theme.text-secondary; font-size: Theme.font-xs; font-weight: 500; }
+                                Rectangle {
+                                    min-height: 116px;
+                                    vertical-stretch: 1;
+                                    border-radius: Theme.radius-sm;
+                                    border-width: 1px;
+                                    border-color: c-desc.has-focus ? Theme.border-active : Theme.border-default;
+                                    background: Theme.bg-input;
+                                    clip: true;
+                                    Flickable {
+                                        width: 100%;
+                                        height: 100%;
+                                        content-width: self.width;
+                                        content-height: max(self.height, c-desc.preferred-height + 16px);
+                                        FocusScope {
+                                            width: parent.width;
+                                            height: max(parent.height, c-desc.preferred-height + 16px);
+                                            capture-key-pressed(ev) => {
+                                                if (ev.modifiers.control && (ev.text == "v" || ev.text == "V" || ev.text == "м" || ev.text == "М"))
+                                                    || (ev.modifiers.shift && ev.text == Key.Insert) {
+                                                    c-desc.paste(); return accept;
+                                                }
+                                                if ev.modifiers.control && (ev.text == "c" || ev.text == "C" || ev.text == "с" || ev.text == "С" || ev.text == Key.Insert) {
+                                                    c-desc.copy(); return accept;
+                                                }
+                                                if ev.modifiers.control && (ev.text == "x" || ev.text == "X" || ev.text == "ч" || ev.text == "Ч") {
+                                                    c-desc.cut(); return accept;
+                                                }
+                                                if ev.modifiers.control && (ev.text == "a" || ev.text == "A" || ev.text == "ф" || ev.text == "Ф") {
+                                                    c-desc.select-all(); return accept;
+                                                }
+                                                return reject;
+                                            }
+                                            ContextMenuArea {
+                                                width: 100%;
+                                                height: 100%;
+                                                Menu {
+                                                    MenuItem { title: "Вырезать"; activated => { c-desc.cut(); } }
+                                                    MenuItem { title: "Копировать"; activated => { c-desc.copy(); } }
+                                                    MenuItem { title: "Вставить"; activated => { c-desc.paste(); } }
+                                                    MenuSeparator {}
+                                                    MenuItem { title: "Выделить всё"; activated => { c-desc.select-all(); } }
+                                                }
+                                                c-desc := TextInput {
+                                                    x: 10px; y: 8px;
+                                                    width: max(0px, parent.width - 20px);
+                                                    height: max(parent.height - 16px, self.preferred-height);
+                                                    text <=> root.description;
+                                                    color: Theme.text-primary;
+                                                    selection-background-color: Theme.accent-blue;
+                                                    selection-foreground-color: Theme.white;
+                                                    font-size: Theme.font-md;
+                                                    wrap: word-wrap; single-line: false;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.description == "": Text {
+                                        x: 10px; y: 8px;
+                                        width: max(0px, parent.width - 20px);
+                                        text: "Подробное описание обращения…";
+                                        color: Theme.text-muted; font-size: Theme.font-md;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            // Отчет о решении
+                            VerticalLayout {
+                                vertical-stretch: 1;
+                                spacing: 4px;
+                                Text { vertical-stretch: 0; text: "Отчет о решении"; color: Theme.text-secondary; font-size: Theme.font-xs; font-weight: 500; }
+                                Rectangle {
+                                    min-height: 78px;
+                                    vertical-stretch: 1;
+                                    border-radius: Theme.radius-sm;
+                                    border-width: 1px;
+                                    border-color: c-res.has-focus ? Theme.border-active : Theme.border-default;
+                                    background: Theme.bg-input;
+                                    clip: true;
+                                    Flickable {
+                                        width: 100%;
+                                        height: 100%;
+                                        content-width: self.width;
+                                        content-height: max(self.height, c-res.preferred-height + 16px);
+                                        FocusScope {
+                                            width: parent.width;
+                                            height: max(parent.height, c-res.preferred-height + 16px);
+                                            capture-key-pressed(ev) => {
+                                                if (ev.modifiers.control && (ev.text == "v" || ev.text == "V" || ev.text == "м" || ev.text == "М"))
+                                                    || (ev.modifiers.shift && ev.text == Key.Insert) {
+                                                    c-res.paste(); return accept;
+                                                }
+                                                if ev.modifiers.control && (ev.text == "c" || ev.text == "C" || ev.text == "с" || ev.text == "С" || ev.text == Key.Insert) {
+                                                    c-res.copy(); return accept;
+                                                }
+                                                if ev.modifiers.control && (ev.text == "x" || ev.text == "X" || ev.text == "ч" || ev.text == "Ч") {
+                                                    c-res.cut(); return accept;
+                                                }
+                                                if ev.modifiers.control && (ev.text == "a" || ev.text == "A" || ev.text == "ф" || ev.text == "Ф") {
+                                                    c-res.select-all(); return accept;
+                                                }
+                                                return reject;
+                                            }
+                                            ContextMenuArea {
+                                                width: 100%;
+                                                height: 100%;
+                                                Menu {
+                                                    MenuItem { title: "Вырезать"; activated => { c-res.cut(); } }
+                                                    MenuItem { title: "Копировать"; activated => { c-res.copy(); } }
+                                                    MenuItem { title: "Вставить"; activated => { c-res.paste(); } }
+                                                    MenuSeparator {}
+                                                    MenuItem { title: "Выделить всё"; activated => { c-res.select-all(); } }
+                                                }
+                                                c-res := TextInput {
+                                                    x: 10px; y: 8px;
+                                                    width: max(0px, parent.width - 20px);
+                                                    height: max(parent.height - 16px, self.preferred-height);
+                                                    text <=> root.result;
+                                                    color: Theme.text-primary;
+                                                    selection-background-color: Theme.accent-blue;
+                                                    selection-foreground-color: Theme.white;
+                                                    font-size: Theme.font-md;
+                                                    wrap: word-wrap; single-line: false;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if root.result == "": Text {
+                                        x: 10px; y: 8px;
+                                        width: max(0px, parent.width - 20px);
+                                        text: "Необязательно при создании…";
+                                        color: Theme.text-muted; font-size: Theme.font-md;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+
+                            if root.validation-error != "": Rectangle {
+                                height: err-txt.preferred-height + 16px;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.bg-error;
+                                border-width: 1px;
+                                border-color: Theme.text-danger;
+                                HorizontalLayout {
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    padding-top: 8px;
+                                    padding-bottom: 8px;
+                                    err-txt := Text {
+                                        text: root.validation-error;
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-sm;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border-default; }
+
+            // Footer
+            Rectangle {
+                height: 56px;
+                background: Theme.bg-header;
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-4;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: "* — обязательные поля";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 36px;
+                            width: 96px;
+                            border-radius: Theme.radius-sm;
+                            background: cancel-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                            Text {
+                                text: "Отмена";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                                font-weight: 500;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            cancel-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.picker-kind = 0;
+                                    root.validation-error = "";
+                                    root.create-open = false;
+                                }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 36px;
+                            width: 168px;
+                            border-radius: Theme.radius-sm;
+                            background: root.submitting ? Theme.bg-plate
+                                : (submit-t.has-hover ? Theme.accent-green-hover : Theme.accent-green);
+                            Text {
+                                text: root.submitting ? "Создание…" : "Создать заявку";
+                                color: root.submitting ? Theme.text-muted : Theme.white;
+                                font-size: Theme.font-sm;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            submit-t := TouchArea {
+                                enabled: !root.submitting;
+                                mouse-cursor: root.submitting ? default : pointer;
+                                clicked => {
+                                    if root.line-id == "" {
+                                        root.validation-error = "Заполните обязательное поле «Линия».";
+                                    } else if root.initiator-id == "" {
+                                        root.validation-error = "Заполните обязательное поле «Заказчик».";
+                                    } else if root.executor-id == "" {
+                                        root.validation-error = "Заполните обязательное поле «Исполнитель».";
+                                    } else if root.kind-id == "" {
+                                        root.validation-error = "Заполните обязательное поле «Услуга».";
+                                    } else if root.type-id == "" {
+                                        root.validation-error = "Заполните обязательное поле «Вид работ».";
+                                    } else if root.channel-id == "" {
+                                        root.validation-error = "Заполните обязательное поле «Канал».";
+                                    } else {
+                                        root.validation-error = "";
+                                        root.submitting = true;
+                                        root.submit-create();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sub-picker overlay (Line / Searchable Client / Executor / Priority / Kind / Type / Channel)
+        if root.picker-kind != 0: Rectangle {
+            width: 100%;
+            height: 100%;
+            background: Theme.bg-dialog-backdrop;
+            TouchArea { clicked => { root.picker-kind = 0; } }
+
+            Rectangle {
+                width: root.picker-kind == 2 ? 440px : 380px;
+                height: root.picker-kind == 4 ? 210px : (root.picker-kind == 2 ? 400px : 350px);
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: Theme.radius-md;
+                background: Theme.bg-dialog-body;
+                border-width: 1px;
+                border-color: Theme.border-default;
+                drop-shadow-blur: 20px;
+                drop-shadow-color: Theme.shadow-lg;
+                TouchArea {}
+
+                VerticalLayout {
+                    padding: Theme.space-4;
+                    spacing: Theme.space-2;
+
+                    Text {
+                        text: root.picker-kind == 1 ? "Выберите линию поддержки"
+                            : root.picker-kind == 2 ? "Поиск заказчика"
+                            : root.picker-kind == 3 ? "Выберите исполнителя"
+                            : root.picker-kind == 4 ? "Выберите приоритет"
+                            : root.picker-kind == 5 ? "Выберите услугу"
+                            : root.picker-kind == 6 ? "Выберите вид работ"
+                            : "Выберите канал связи";
+                        color: Theme.text-primary;
+                        font-size: Theme.font-base;
+                        font-weight: 600;
+                    }
+
+                    // Search box for Client picker (picker-kind == 2)
+                    if root.picker-kind == 2: Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-input;
+                        border-width: 1px;
+                        border-color: cli-srch.input-focused ? Theme.border-active : Theme.border-default;
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 6px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    width: 14px; height: 14px;
+                                    source: Theme.dark-mode ? @image-url("../assets/ui/search-dark.png") : @image-url("../assets/ui/search-light.png");
+                                    image-fit: contain;
+                                    opacity: 0.75;
+                                }
+                            }
+                            cli-srch := EditableTextInput {
+                                horizontal-stretch: 1;
+                                text <=> root.client-search-query;
+                                font-size: Theme.font-sm;
+                                edited => {
+                                    root.search-clients(root.line-id, root.client-search-query);
+                                }
+                            }
+                        }
+                        if root.client-search-query == "": Text {
+                            x: 32px; height: parent.height;
+                            text: "Введите имя или организацию заказчика…";
+                            color: Theme.text-muted; font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Priority list (picker-kind == 4)
+                    if root.picker-kind == 4: VerticalLayout {
+                        vertical-stretch: 1;
+                        spacing: 4px;
+                        for p in [
+                            { code: "HIGH", label: "Высокий", kind: 2 },
+                            { code: "STANDARD", label: "Стандартный", kind: 1 },
+                            { code: "LOW", label: "Низкий", kind: 0 },
+                        ]: Rectangle {
+                            height: 36px;
+                            border-radius: Theme.radius-xs;
+                            background: root.priority-code == p.code ? Theme.bg-selected : (pt.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 8px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        width: 14px; height: 14px;
+                                        source: p.kind == 2
+                                            ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-high-dark.png") : @image-url("../assets/ui/t-prio-high-light.png"))
+                                            : p.kind == 0
+                                            ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-low-dark.png") : @image-url("../assets/ui/t-prio-low-light.png"))
+                                            : (Theme.dark-mode ? @image-url("../assets/ui/t-prio-std-dark.png") : @image-url("../assets/ui/t-prio-std-light.png"));
+                                        image-fit: contain;
+                                    }
+                                }
+                                Text { text: p.label; color: Theme.text-primary; font-size: Theme.font-sm; vertical-alignment: center; }
+                            }
+                            pt := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.priority-code = p.code;
+                                    root.priority-label = p.label;
+                                    root.picker-kind = 0;
+                                }
+                            }
+                        }
+                    }
+
+                    // Empty-state hint when active picker list has no matching options
+                    if root.picker-kind != 4 && (
+                        (root.picker-kind == 1 && root.create-lines.length == 0)
+                        || (root.picker-kind == 2 && root.create-clients.length == 0)
+                        || (root.picker-kind == 3 && root.ticket-executors.length == 0)
+                        || (root.picker-kind == 5 && root.create-kinds.length == 0)
+                        || (root.picker-kind == 6 && root.create-types.length == 0)
+                        || (root.picker-kind == 7 && root.ticket-channels.length == 0)
+                    ): Rectangle {
+                        vertical-stretch: 1;
+                        Text {
+                            text: root.picker-kind == 2 ? "Ничего не найдено" : "Нет вариантов для выбора";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    // Dynamic list for Line / Client / Executor / Kind / Type / Channel
+                    if root.picker-kind != 4 && !(
+                        (root.picker-kind == 1 && root.create-lines.length == 0)
+                        || (root.picker-kind == 2 && root.create-clients.length == 0)
+                        || (root.picker-kind == 3 && root.ticket-executors.length == 0)
+                        || (root.picker-kind == 5 && root.create-kinds.length == 0)
+                        || (root.picker-kind == 6 && root.create-types.length == 0)
+                        || (root.picker-kind == 7 && root.ticket-channels.length == 0)
+                    ): ListView {
+                        vertical-stretch: 1;
+                        for opt in (root.picker-kind == 1 ? root.create-lines
+                            : root.picker-kind == 2 ? root.create-clients
+                            : root.picker-kind == 3 ? root.ticket-executors
+                            : root.picker-kind == 5 ? root.create-kinds
+                            : root.picker-kind == 6 ? root.create-types
+                            : root.ticket-channels): Rectangle {
+                            height: 36px;
+                            border-radius: Theme.radius-xs;
+                            background: ((root.picker-kind == 1 && opt.id == root.line-id)
+                                || (root.picker-kind == 2 && opt.id == root.initiator-id)
+                                || (root.picker-kind == 3 && opt.id == root.executor-id)
+                                || (root.picker-kind == 5 && opt.id == root.kind-id)
+                                || (root.picker-kind == 6 && opt.id == root.type-id)
+                                || (root.picker-kind == 7 && opt.id == root.channel-id))
+                                ? Theme.bg-selected
+                                : (opt-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                            Text {
+                                x: 10px;
+                                width: max(0px, parent.width - 20px);
+                                text: opt.label;
+                                color: Theme.text-primary;
+                                font-size: Theme.font-sm;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            opt-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    if root.picker-kind == 1 {
+                                        if root.line-id != opt.id {
+                                            root.line-id = opt.id;
+                                            root.line-name = opt.label;
+                                            root.initiator-id = "";
+                                            root.initiator-name = "";
+                                            root.executor-id = "";
+                                            root.executor-name = "";
+                                            root.kind-id = "";
+                                            root.kind-name = "";
+                                            root.type-id = "";
+                                            root.type-name = "";
+                                            root.line-selected(opt.id);
+                                        }
+                                    } else if root.picker-kind == 2 {
+                                        root.initiator-id = opt.id;
+                                        root.initiator-name = opt.label;
+                                    } else if root.picker-kind == 3 {
+                                        root.executor-id = opt.id;
+                                        root.executor-name = opt.label;
+                                    } else if root.picker-kind == 5 {
+                                        if root.kind-id != opt.id {
+                                            root.kind-id = opt.id;
+                                            root.kind-name = opt.label;
+                                            root.type-id = "";
+                                            root.type-name = "";
+                                            root.kind-selected(opt.id);
+                                        }
+                                    } else if root.picker-kind == 6 {
+                                        root.type-id = opt.id;
+                                        root.type-name = opt.label;
+                                    } else if root.picker-kind == 7 {
+                                        root.channel-id = opt.id;
+                                        root.channel-name = opt.label;
+                                    }
+                                    root.picker-kind = 0;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: end;
+                        Rectangle {
+                            height: 32px;
+                            width: 92px;
+                            border-radius: Theme.radius-sm;
+                            border-width: 1px;
+                            border-color: Theme.border-default;
+                            Text {
+                                text: "Закрыть";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-sm;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.picker-kind = 0; }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

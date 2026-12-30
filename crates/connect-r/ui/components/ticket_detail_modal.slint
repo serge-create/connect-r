@@ -1,0 +1,384 @@
+import { Theme } from "../theme.slint";
+import { TicketFileData, TicketMessageData, TicketOptionData } from "../types.slint";
+import { TicketDetailLeft } from "ticket_detail_left.slint";
+import { TicketDetailComments } from "ticket_detail_comments.slint";
+import { TicketDetailDialogs } from "ticket_detail_dialogs.slint";
+
+export component TicketDetailModal inherits Rectangle {
+    in property <[TicketOptionData]> ticket-statuses;
+    in property <[TicketOptionData]> ticket-kinds;
+    in property <[TicketOptionData]> ticket-types;
+    in property <[TicketOptionData]> ticket-channels;
+    in property <[TicketOptionData]> ticket-executors;
+    in property <string> active-number: "";
+    in property <string> active-created: "";
+    in-out property <string> active-title: "";
+    in-out property <string> active-status-id: "";
+    in-out property <string> active-status: "";
+    in property <int> active-status-kind: 0;
+    in-out property <string> active-priority-code: "STANDARD";
+    in-out property <string> active-priority: "";
+    in property <string> active-client: "";
+    in property <string> active-line: "";
+    in property <string> active-author: "";
+    in-out property <string> active-executor-id: "";
+    in-out property <string> active-executor: "";
+    in-out property <string> active-channel-id: "";
+    in-out property <string> active-channel: "";
+    in-out property <string> active-type-id: "";
+    in-out property <string> active-type: "";
+    in-out property <string> active-kind-id: "";
+    in-out property <string> active-kind: "";
+    in-out property <string> active-duration-hhmm: "00:00";
+    in-out property <string> active-deadline: "";
+    in-out property <string> active-description: "";
+    in-out property <string> active-result: "";
+    in property <bool> active-is-subscribed: false;
+    in property <string> active-subscription-label: "Не отслеживаю";
+    in property <[TicketFileData]> active-files;
+    in property <[TicketMessageData]> active-messages;
+    in property <int> upload-progress: -1;
+    in property <string> upload-label: "";
+
+    in-out property <bool> detail-open: false;
+    in-out property <int> detail-tab: 0;
+    in-out property <string> reply-text: "";
+    in-out property <string> editing-msg-id: "";
+    in-out property <bool> confirm-del-msg-open: false;
+    in-out property <string> pending-del-msg-id: "";
+    in-out property <bool> confirm-del-file-open: false;
+    in-out property <string> pending-del-file-id: "";
+    in-out property <string> pending-del-file-name: "";
+    in-out property <bool> shadow-menu-open: false;
+    in-out property <bool> confirm-shadow-open: false;
+    in-out property <bool> pending-shadow-sub: false;
+    in-out property <string> pending-shadow-type: "none";
+    in-out property <string> pending-shadow-label: "";
+    in-out property <bool> confirm-save-open: false;
+    in-out property <bool> pending-save-close: false;
+    in-out property <int> param-picker-kind: 0;
+
+    callback send-reply(string);
+    callback edit-message(string, string);
+    callback delete-message(string);
+    callback download-file(string, string);
+    callback attach-file();
+    callback delete-file(string);
+    callback save-edit(bool);
+    callback set-shadowing(bool, string);
+    callback open-client-chat();
+
+    property <length> modal-w: min(root.width - 24px, 1120px);
+    property <length> modal-h: min(root.height - 24px, 740px);
+    property <length> left-col-w: min(460px, max(250px, (root.modal-w - 36px) * 0.43));
+
+    z: 80;
+    background: Theme.bg-dialog-backdrop;
+    TouchArea {} // block clicks to table underneath without losing unsaved edits
+
+    Rectangle {
+        width: root.modal-w;
+        height: root.modal-h;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-window;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: Theme.shadow-lg;
+        clip: true;
+
+        VerticalLayout {
+            spacing: 0;
+
+            // Modal Header: "Заявка № 94 от 16.12.2026" + eye pill | Status badge + Close X
+            Rectangle {
+                height: 54px;
+                background: Theme.bg-header;
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-3;
+                    spacing: Theme.space-3;
+
+                    Text {
+                        text: root.active-created != ""
+                            ? ("Заявка " + root.active-number + " от " + root.active-created)
+                            : ("Заявка " + root.active-number);
+                        color: Theme.text-primary;
+                        font-size: Theme.font-lg;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+
+                    // Shadowing pill button
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 28px;
+                            width: eye-hl.preferred-width + 18px;
+                            border-radius: 14px;
+                            background: eye-t.has-hover ? Theme.bg-hover : Theme.bg-panel;
+                            border-width: 1px;
+                            border-color: root.active-is-subscribed ? Theme.accent-blue : Theme.border-subtle;
+                            eye-hl := HorizontalLayout {
+                                padding-left: 9px;
+                                padding-right: 9px;
+                                spacing: 6px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        width: 15px;
+                                        height: 15px;
+                                        source: root.active-is-subscribed
+                                            ? (Theme.dark-mode ? @image-url("../assets/ui/t-eye-on-dark.png") : @image-url("../assets/ui/t-eye-on-light.png"))
+                                            : (Theme.dark-mode ? @image-url("../assets/ui/t-eye-off-dark.png") : @image-url("../assets/ui/t-eye-off-light.png"));
+                                        image-fit: contain;
+                                    }
+                                }
+                                Text {
+                                    text: root.active-subscription-label;
+                                    color: root.active-is-subscribed ? Theme.text-primary : Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            eye-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.shadow-menu-open = !root.shadow-menu-open; }
+                            }
+                        }
+                    }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    // Clickable status badge (quick status change)
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 30px;
+                            width: max(96px, dst.preferred-width + 26px);
+                            border-radius: Theme.radius-sm;
+                            background: status-hdr-t.has-hover ? Theme.bg-hover : Theme.bg-panel;
+                            border-width: 1px;
+                            border-color: Theme.ticket-status-color(root.active-status-kind);
+                            dst := Text {
+                                text: root.active-status != "" ? root.active-status : "Без статуса";
+                                color: Theme.ticket-status-color(root.active-status-kind);
+                                font-size: Theme.font-sm;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            status-hdr-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.param-picker-kind = 1; }
+                            }
+                        }
+                    }
+
+                    // Close modal button
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: close-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                            Text {
+                                text: "×";
+                                color: close-t.has-hover ? Theme.text-primary : Theme.text-secondary;
+                                font-size: 20px;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                            close-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.detail-open = false; }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border-default; }
+
+            // Two-pane body styled as two clean rounded cards (matching 1C-Connect TicketStage)
+            HorizontalLayout {
+                vertical-stretch: 1;
+                padding: Theme.space-3;
+                spacing: Theme.space-3;
+
+                TicketDetailLeft {
+                    width: root.left-col-w;
+                    active-status: root.active-status;
+                    active-status-kind: root.active-status-kind;
+                    active-priority-code: root.active-priority-code;
+                    active-priority: root.active-priority;
+                    active-client: root.active-client;
+                    active-line: root.active-line;
+                    active-author: root.active-author;
+                    active-executor: root.active-executor;
+                    active-channel: root.active-channel;
+                    active-type: root.active-type;
+                    active-kind: root.active-kind;
+                    active-files: root.active-files;
+                    upload-progress: root.upload-progress;
+                    upload-label: root.upload-label;
+                    detail-tab <=> root.detail-tab;
+                    active-title <=> root.active-title;
+                    active-description <=> root.active-description;
+                    active-result <=> root.active-result;
+                    active-duration-hhmm <=> root.active-duration-hhmm;
+                    active-deadline <=> root.active-deadline;
+                    param-picker-kind <=> root.param-picker-kind;
+                    confirm-del-file-open <=> root.confirm-del-file-open;
+                    pending-del-file-id <=> root.pending-del-file-id;
+                    pending-del-file-name <=> root.pending-del-file-name;
+                    download-file(id, name) => { root.download-file(id, name); }
+                    attach-file() => { root.attach-file(); }
+                }
+
+                TicketDetailComments {
+                    active-messages: root.active-messages;
+                    reply-text <=> root.reply-text;
+                    editing-msg-id <=> root.editing-msg-id;
+                    confirm-del-msg-open <=> root.confirm-del-msg-open;
+                    pending-del-msg-id <=> root.pending-del-msg-id;
+                    send-reply(t) => { root.send-reply(t); }
+                    edit-message(id, t) => { root.edit-message(id, t); }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border-default; }
+
+            // Footer buttons
+            Rectangle {
+                height: 56px;
+                background: Theme.bg-header;
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-4;
+                    spacing: Theme.space-2;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 36px;
+                            width: 148px;
+                            border-radius: Theme.radius-sm;
+                            background: go-chat-t.has-hover ? Theme.bg-hover : Theme.bg-plate;
+                            border-width: 1px;
+                            border-color: Theme.border-default;
+                            HorizontalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        width: 15px;
+                                        height: 15px;
+                                        source: @image-url("../assets/ui/t-chat.png");
+                                        image-fit: contain;
+                                    }
+                                }
+                                Text { text: "Перейти в чат"; color: Theme.text-primary; font-size: Theme.font-sm; font-weight: 500; vertical-alignment: center; }
+                            }
+                            go-chat-t := TouchArea { mouse-cursor: pointer; clicked => { root.open-client-chat(); } }
+                        }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 36px;
+                            width: 92px;
+                            border-radius: Theme.radius-sm;
+                            background: cancel-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                            Text { text: "Отмена"; color: Theme.text-secondary; font-size: Theme.font-sm; font-weight: 500; horizontal-alignment: center; vertical-alignment: center; }
+                            cancel-t := TouchArea { mouse-cursor: pointer; clicked => { root.detail-open = false; } }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 36px;
+                            width: 108px;
+                            border-radius: Theme.radius-sm;
+                            background: save-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                            border-width: 1px;
+                            border-color: Theme.accent-blue;
+                            Text { text: "Сохранить"; color: Theme.text-link; font-size: Theme.font-sm; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            save-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.pending-save-close = false;
+                                    root.confirm-save-open = true;
+                                }
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: 36px;
+                            width: 170px;
+                            border-radius: Theme.radius-sm;
+                            background: save-close-t.has-hover ? Theme.accent-green-hover : Theme.accent-green;
+                            Text { text: "Сохранить и закрыть"; color: Theme.white; font-size: Theme.font-sm; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                            save-close-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.pending-save-close = true;
+                                    root.confirm-save-open = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if root.shadow-menu-open || root.param-picker-kind != 0 || root.confirm-save-open || root.confirm-shadow-open || root.confirm-del-msg-open || root.confirm-del-file-open: TicketDetailDialogs {
+            width: 100%;
+            height: 100%;
+            ticket-statuses: root.ticket-statuses;
+            ticket-kinds: root.ticket-kinds;
+            ticket-types: root.ticket-types;
+            ticket-channels: root.ticket-channels;
+            ticket-executors: root.ticket-executors;
+            active-number: root.active-number;
+            active-subscription-label: root.active-subscription-label;
+            active-status-id <=> root.active-status-id;
+            active-status <=> root.active-status;
+            active-priority-code <=> root.active-priority-code;
+            active-priority <=> root.active-priority;
+            active-executor-id <=> root.active-executor-id;
+            active-executor <=> root.active-executor;
+            active-channel-id <=> root.active-channel-id;
+            active-channel <=> root.active-channel;
+            active-type-id <=> root.active-type-id;
+            active-type <=> root.active-type;
+            active-kind-id <=> root.active-kind-id;
+            active-kind <=> root.active-kind;
+            shadow-menu-open <=> root.shadow-menu-open;
+            confirm-shadow-open <=> root.confirm-shadow-open;
+            pending-shadow-sub <=> root.pending-shadow-sub;
+            pending-shadow-type <=> root.pending-shadow-type;
+            pending-shadow-label <=> root.pending-shadow-label;
+            confirm-save-open <=> root.confirm-save-open;
+            pending-save-close <=> root.pending-save-close;
+            confirm-del-msg-open <=> root.confirm-del-msg-open;
+            pending-del-msg-id <=> root.pending-del-msg-id;
+            confirm-del-file-open <=> root.confirm-del-file-open;
+            pending-del-file-id <=> root.pending-del-file-id;
+            pending-del-file-name <=> root.pending-del-file-name;
+            param-picker-kind <=> root.param-picker-kind;
+            save-edit(close-after) => { root.save-edit(close-after); }
+            set-shadowing(sub, kind) => { root.set-shadowing(sub, kind); }
+            delete-message(id) => { root.delete-message(id); }
+            delete-file(id) => { root.delete-file(id); }
+        }
+    }
+}

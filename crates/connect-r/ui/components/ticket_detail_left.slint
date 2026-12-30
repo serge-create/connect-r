@@ -1,0 +1,799 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TicketFileData } from "../types.slint";
+import { EditableTextInput } from "editable_text_input.slint";
+
+export component TicketDetailLeft inherits Rectangle {
+    in property <string> active-status: "";
+    in property <int> active-status-kind: 0;
+    in property <string> active-priority-code: "STANDARD";
+    in property <string> active-priority: "";
+    in property <string> active-client: "";
+    in property <string> active-line: "";
+    in property <string> active-author: "";
+    in property <string> active-executor: "";
+    in property <string> active-channel: "";
+    in property <string> active-type: "";
+    in property <string> active-kind: "";
+    in property <[TicketFileData]> active-files;
+    in property <int> upload-progress: -1;
+    in property <string> upload-label: "";
+
+    in-out property <int> detail-tab: 0;
+    in-out property <string> active-title: "";
+    in-out property <string> active-description: "";
+    in-out property <string> active-result: "";
+    in-out property <string> active-duration-hhmm: "00:00";
+    in-out property <string> active-deadline: "";
+    in-out property <int> param-picker-kind: 0;
+    in-out property <bool> confirm-del-file-open: false;
+    in-out property <string> pending-del-file-id: "";
+    in-out property <string> pending-del-file-name: "";
+
+    callback download-file(string, string);
+    callback attach-file();
+
+    property <length> param-label-w: root.width < 340px ? 104px : 136px;
+    property <bool> compact-tabs: root.width < 320px;
+
+    preferred-width: 460px;
+    horizontal-stretch: 0;
+    border-radius: Theme.radius-md;
+    background: Theme.bg-panel;
+    border-width: 1px;
+    border-color: Theme.border-default;
+    clip: true;
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Tabs bar
+        HorizontalLayout {
+            height: 42px;
+            padding-left: root.compact-tabs ? 8px : Theme.space-3;
+            padding-right: root.compact-tabs ? 8px : Theme.space-3;
+            spacing: root.compact-tabs ? 6px : 10px;
+            for t[idx] in [
+                { label: "Описание", count: 0 },
+                { label: "Параметры", count: 0 },
+                { label: "Файлы", count: root.active-files.length },
+            ]: Rectangle {
+                width: tl-row.preferred-width + (root.compact-tabs ? 2px : 8px);
+                tl-row := HorizontalLayout {
+                    spacing: root.compact-tabs ? 4px : 5px;
+                    alignment: center;
+                    Text {
+                        text: t.label;
+                        color: root.detail-tab == idx ? Theme.text-primary : Theme.text-muted;
+                        font-size: root.compact-tabs ? Theme.font-sm : Theme.font-md;
+                        font-weight: root.detail-tab == idx ? 600 : 400;
+                        vertical-alignment: center;
+                    }
+                    if t.count > 0: VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            height: root.compact-tabs ? 16px : 18px;
+                            min-width: root.compact-tabs ? 16px : 18px;
+                            border-radius: root.compact-tabs ? 8px : 9px;
+                            background: Theme.bg-plate;
+                            Text {
+                                text: t.count;
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-2xs;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+                if root.detail-tab == idx: Rectangle {
+                    y: parent.height - 2px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.accent-blue;
+                }
+                TouchArea { mouse-cursor: pointer; clicked => { root.detail-tab = idx; } }
+            }
+            Rectangle { horizontal-stretch: 1; }
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: root.compact-tabs ? 26px : 30px;
+                    height: root.compact-tabs ? 26px : 30px;
+                    border-radius: Theme.radius-sm;
+                    background: hdr-att-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: root.compact-tabs ? 15px : 17px;
+                        height: root.compact-tabs ? 15px : 17px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/attach-dark.png") : @image-url("../assets/ui/attach-light.png");
+                        image-fit: contain;
+                    }
+                    hdr-att-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.detail-tab = 2;
+                            root.attach-file();
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: Theme.border-default; }
+
+        // Tab 0: Описание (Тема, Описание, Отчет о решении)
+        if root.detail-tab == 0: VerticalLayout {
+            vertical-stretch: 1;
+            padding: Theme.space-4;
+            spacing: 10px;
+
+            VerticalLayout {
+                vertical-stretch: 0;
+                alignment: start;
+                spacing: 4px;
+                Text { vertical-stretch: 0; text: "Тема"; color: Theme.text-secondary; font-size: Theme.font-xs; font-weight: 500; }
+                Rectangle {
+                    height: 38px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: ti-title.input-focused ? Theme.border-active : Theme.border-default;
+                    background: Theme.bg-input;
+                    clip: true;
+                    ti-title := EditableTextInput {
+                        x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                        text <=> root.active-title;
+                        font-size: Theme.font-md;
+                    }
+                    if root.active-title == "": Text {
+                        x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                        text: "Введите тему заявки…";
+                        color: Theme.text-muted; font-size: Theme.font-md;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                vertical-stretch: 2;
+                spacing: 4px;
+                Text { vertical-stretch: 0; text: "Описание"; color: Theme.text-secondary; font-size: Theme.font-xs; font-weight: 500; }
+                Rectangle {
+                    min-height: 96px;
+                    vertical-stretch: 1;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: ti-desc.has-focus ? Theme.border-active : Theme.border-default;
+                    background: Theme.bg-input;
+                    clip: true;
+                    Flickable {
+                        width: 100%;
+                        height: 100%;
+                        content-width: self.width;
+                        content-height: max(self.height, ti-desc.preferred-height + 16px);
+                        FocusScope {
+                            width: parent.width;
+                            height: max(parent.height, ti-desc.preferred-height + 16px);
+                            capture-key-pressed(ev) => {
+                                if (ev.modifiers.control && (ev.text == "v" || ev.text == "V" || ev.text == "м" || ev.text == "М"))
+                                    || (ev.modifiers.shift && ev.text == Key.Insert) {
+                                    ti-desc.paste(); return accept;
+                                }
+                                if ev.modifiers.control && (ev.text == "c" || ev.text == "C" || ev.text == "с" || ev.text == "С" || ev.text == Key.Insert) {
+                                    ti-desc.copy(); return accept;
+                                }
+                                if ev.modifiers.control && (ev.text == "x" || ev.text == "X" || ev.text == "ч" || ev.text == "Ч") {
+                                    ti-desc.cut(); return accept;
+                                }
+                                if ev.modifiers.control && (ev.text == "a" || ev.text == "A" || ev.text == "ф" || ev.text == "Ф") {
+                                    ti-desc.select-all(); return accept;
+                                }
+                                return reject;
+                            }
+                            ContextMenuArea {
+                                width: 100%;
+                                height: 100%;
+                                Menu {
+                                    MenuItem { title: "Вырезать"; activated => { ti-desc.cut(); } }
+                                    MenuItem { title: "Копировать"; activated => { ti-desc.copy(); } }
+                                    MenuItem { title: "Вставить"; activated => { ti-desc.paste(); } }
+                                    MenuSeparator {}
+                                    MenuItem { title: "Выделить всё"; activated => { ti-desc.select-all(); } }
+                                }
+                                ti-desc := TextInput {
+                                    x: 10px; y: 8px;
+                                    width: parent.width - 20px;
+                                    height: max(parent.height - 16px, self.preferred-height);
+                                    text <=> root.active-description;
+                                    color: Theme.text-primary;
+                                    selection-background-color: Theme.accent-blue;
+                                    selection-foreground-color: Theme.white;
+                                    font-size: Theme.font-md;
+                                    wrap: word-wrap; single-line: false;
+                                }
+                            }
+                        }
+                    }
+                    if root.active-description == "": Text {
+                        x: 10px; y: 8px;
+                        width: max(0px, parent.width - 20px);
+                        text: "Описание заявки…";
+                        color: Theme.text-muted; font-size: Theme.font-md;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                vertical-stretch: 1;
+                spacing: 4px;
+                Text { vertical-stretch: 0; text: "Отчет о решении"; color: Theme.text-secondary; font-size: Theme.font-xs; font-weight: 500; }
+                Rectangle {
+                    min-height: 80px;
+                    vertical-stretch: 1;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: ti-res.has-focus ? Theme.border-active : Theme.border-default;
+                    background: Theme.bg-input;
+                    clip: true;
+                    Flickable {
+                        width: 100%;
+                        height: 100%;
+                        content-width: self.width;
+                        content-height: max(self.height, ti-res.preferred-height + 16px);
+                        FocusScope {
+                            width: parent.width;
+                            height: max(parent.height, ti-res.preferred-height + 16px);
+                            capture-key-pressed(ev) => {
+                                if (ev.modifiers.control && (ev.text == "v" || ev.text == "V" || ev.text == "м" || ev.text == "М"))
+                                    || (ev.modifiers.shift && ev.text == Key.Insert) {
+                                    ti-res.paste(); return accept;
+                                }
+                                if ev.modifiers.control && (ev.text == "c" || ev.text == "C" || ev.text == "с" || ev.text == "С" || ev.text == Key.Insert) {
+                                    ti-res.copy(); return accept;
+                                }
+                                if ev.modifiers.control && (ev.text == "x" || ev.text == "X" || ev.text == "ч" || ev.text == "Ч") {
+                                    ti-res.cut(); return accept;
+                                }
+                                if ev.modifiers.control && (ev.text == "a" || ev.text == "A" || ev.text == "ф" || ev.text == "Ф") {
+                                    ti-res.select-all(); return accept;
+                                }
+                                return reject;
+                            }
+                            ContextMenuArea {
+                                width: 100%;
+                                height: 100%;
+                                Menu {
+                                    MenuItem { title: "Вырезать"; activated => { ti-res.cut(); } }
+                                    MenuItem { title: "Копировать"; activated => { ti-res.copy(); } }
+                                    MenuItem { title: "Вставить"; activated => { ti-res.paste(); } }
+                                    MenuSeparator {}
+                                    MenuItem { title: "Выделить всё"; activated => { ti-res.select-all(); } }
+                                }
+                                ti-res := TextInput {
+                                    x: 10px; y: 8px;
+                                    width: parent.width - 20px;
+                                    height: max(parent.height - 16px, self.preferred-height);
+                                    text <=> root.active-result;
+                                    color: Theme.text-primary;
+                                    selection-background-color: Theme.accent-blue;
+                                    selection-foreground-color: Theme.white;
+                                    font-size: Theme.font-md;
+                                    wrap: word-wrap; single-line: false;
+                                }
+                            }
+                        }
+                    }
+                    if root.active-result == "": Text {
+                        x: 10px; y: 8px;
+                        width: max(0px, parent.width - 20px);
+                        text: "Опишите выполненные работы…";
+                        color: Theme.text-muted; font-size: Theme.font-md;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+        }
+
+        // Tab 1: Параметры (scrollable form with uniform 34px inputs & chevrons)
+        if root.detail-tab == 1: Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: params-vl.preferred-height;
+
+            params-vl := VerticalLayout {
+                width: parent.width;
+                padding: Theme.space-4;
+                spacing: 10px;
+                alignment: start;
+
+                // Статус*
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Статус *"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: p-st-t.has-hover ? Theme.border-hover : Theme.border-default;
+                        background: Theme.bg-input;
+                        Rectangle {
+                            x: 10px; y: 13px; width: 8px; height: 8px; border-radius: 4px;
+                            background: Theme.ticket-status-color(root.active-status-kind);
+                        }
+                        Text {
+                            x: 24px; width: max(0px, parent.width - 46px); height: parent.height;
+                            text: root.active-status != "" ? root.active-status : "Выбрать";
+                            color: Theme.text-primary; font-size: Theme.font-sm; font-weight: 500;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        Image {
+                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                            image-fit: contain;
+                        }
+                        p-st-t := TouchArea { mouse-cursor: pointer; clicked => { root.param-picker-kind = 1; } }
+                    }
+                }
+
+                // Исполнитель*
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Исполнитель *"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: p-ex-t.has-hover ? Theme.border-hover : Theme.border-default;
+                        background: Theme.bg-input;
+                        Text {
+                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                            text: root.active-executor != "" ? root.active-executor : "Назначить";
+                            color: root.active-executor != "" ? Theme.text-primary : Theme.text-link;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        Image {
+                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                            image-fit: contain;
+                        }
+                        p-ex-t := TouchArea { mouse-cursor: pointer; clicked => { root.param-picker-kind = 2; } }
+                    }
+                }
+
+                // Приоритет
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Приоритет"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: p-pr-t.has-hover ? Theme.border-hover : Theme.border-default;
+                        background: Theme.bg-input;
+                        Image {
+                            x: 10px; y: 11px; width: 12px; height: 12px;
+                            source: root.active-priority-code == "HIGH"
+                                ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-high-dark.png") : @image-url("../assets/ui/t-prio-high-light.png"))
+                                : root.active-priority-code == "LOW"
+                                ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-low-dark.png") : @image-url("../assets/ui/t-prio-low-light.png"))
+                                : (Theme.dark-mode ? @image-url("../assets/ui/t-prio-std-dark.png") : @image-url("../assets/ui/t-prio-std-light.png"));
+                            image-fit: contain;
+                        }
+                        Text {
+                            x: 28px; width: max(0px, parent.width - 50px); height: parent.height;
+                            text: root.active-priority != "" ? root.active-priority : "Стандартный";
+                            color: Theme.text-primary; font-size: Theme.font-sm;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        Image {
+                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                            image-fit: contain;
+                        }
+                        p-pr-t := TouchArea { mouse-cursor: pointer; clicked => { root.param-picker-kind = 6; } }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                // Линия* (read-only)
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Линия *"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-input-readonly;
+                        Text {
+                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                            text: root.active-line != "" ? root.active-line : "—";
+                            color: Theme.text-primary; font-size: Theme.font-sm;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                    }
+                }
+
+                // Заказчик* (read-only)
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Заказчик *"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-input-readonly;
+                        Text {
+                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                            text: root.active-client != "" ? root.active-client : "—";
+                            color: Theme.text-primary; font-size: Theme.font-sm;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                    }
+                }
+
+                // Автор (read-only)
+                HorizontalLayout {
+                    height: 30px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Автор"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 30px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-input-readonly;
+                        Text {
+                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                            text: root.active-author != "" ? root.active-author : "—";
+                            color: Theme.text-primary; font-size: Theme.font-sm;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                // Канал
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Канал"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: p-ch-t.has-hover ? Theme.border-hover : Theme.border-default;
+                        background: Theme.bg-input;
+                        Text {
+                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                            text: root.active-channel != "" ? root.active-channel : "—";
+                            color: root.active-channel != "" ? Theme.text-primary : Theme.text-muted;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        Image {
+                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                            image-fit: contain;
+                        }
+                        p-ch-t := TouchArea { mouse-cursor: pointer; clicked => { root.param-picker-kind = 3; } }
+                    }
+                }
+
+                // Услуга* (API: kind)
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Услуга *"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: p-kd-t.has-hover ? Theme.border-hover : Theme.border-default;
+                        background: Theme.bg-input;
+                        Text {
+                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                            text: root.active-kind != "" ? root.active-kind : "—";
+                            color: root.active-kind != "" ? Theme.text-primary : Theme.text-muted;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        Image {
+                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                            image-fit: contain;
+                        }
+                        p-kd-t := TouchArea { mouse-cursor: pointer; clicked => { root.param-picker-kind = 4; } }
+                    }
+                }
+
+                // Вид работ* (API: type)
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Вид работ *"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: p-ty-t.has-hover ? Theme.border-hover : Theme.border-default;
+                        background: Theme.bg-input;
+                        Text {
+                            x: 10px; width: max(0px, parent.width - 32px); height: parent.height;
+                            text: root.active-type != "" ? root.active-type : "—";
+                            color: root.active-type != "" ? Theme.text-primary : Theme.text-muted;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        Image {
+                            width: 10px; height: 10px; x: parent.width - 18px; y: 12px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                            image-fit: contain;
+                        }
+                        p-ty-t := TouchArea { mouse-cursor: pointer; clicked => { root.param-picker-kind = 5; } }
+                    }
+                }
+
+                Rectangle { height: 1px; background: Theme.border-subtle; }
+
+                // Длительность (ЧЧ:ММ)
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Длительность"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: ti-dur.input-focused ? Theme.border-active : Theme.border-default;
+                        background: Theme.bg-input;
+                        clip: true;
+                        ti-dur := EditableTextInput {
+                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                            text <=> root.active-duration-hhmm;
+                            font-size: Theme.font-sm;
+                        }
+                        if root.active-duration-hhmm == "": Text {
+                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                            text: "00:00";
+                            color: Theme.text-muted; font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                // Срок исполнения
+                HorizontalLayout {
+                    height: 34px;
+                    spacing: 10px;
+                    Text { width: root.param-label-w; text: "Срок исполнения"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 34px;
+                        border-radius: Theme.radius-sm;
+                        border-width: 1px;
+                        border-color: ti-dl.input-focused ? Theme.border-active : Theme.border-default;
+                        background: Theme.bg-input;
+                        clip: true;
+                        ti-dl := EditableTextInput {
+                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                            text <=> root.active-deadline;
+                            font-size: Theme.font-sm;
+                        }
+                        if root.active-deadline == "": Text {
+                            x: 10px; width: max(0px, parent.width - 20px); height: parent.height;
+                            text: "ДД.ММ.ГГГГ ЧЧ:ММ";
+                            color: Theme.text-muted; font-size: Theme.font-sm;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+            }
+        }
+
+        // Tab 2: Файлы
+        if root.detail-tab == 2: VerticalLayout {
+            vertical-stretch: 1;
+            padding: Theme.space-4;
+            spacing: Theme.space-3;
+
+            // Attach action bar
+            HorizontalLayout {
+                height: 34px;
+                spacing: Theme.space-2;
+                Rectangle {
+                    height: 34px;
+                    width: att-btn-hl.preferred-width + 22px;
+                    border-radius: Theme.radius-sm;
+                    background: att-btn-t.has-hover ? Theme.accent-blue-hover : Theme.accent-blue;
+                    att-btn-hl := HorizontalLayout {
+                        padding-left: 11px;
+                        padding-right: 11px;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 15px;
+                                height: 15px;
+                                source: @image-url("../assets/ui/plus-white.png");
+                                image-fit: contain;
+                            }
+                        }
+                        Text {
+                            text: "Прикрепить файл";
+                            color: Theme.white;
+                            font-size: Theme.font-sm;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    att-btn-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.attach-file(); }
+                    }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+
+            // Upload progress banner
+            if root.upload-progress >= 0: Rectangle {
+                height: 44px;
+                border-radius: Theme.radius-sm;
+                background: Theme.bg-input;
+                border-width: 1px;
+                border-color: Theme.accent-blue;
+                VerticalLayout {
+                    padding-left: 10px;
+                    padding-right: 10px;
+                    padding-top: 6px;
+                    padding-bottom: 6px;
+                    spacing: 5px;
+                    Text {
+                        text: root.upload-label != "" ? root.upload-label : ("Загрузка… " + root.upload-progress + "%");
+                        color: Theme.text-primary;
+                        font-size: Theme.font-xs;
+                        overflow: elide;
+                    }
+                    Rectangle {
+                        height: 6px;
+                        border-radius: 3px;
+                        background: Theme.bg-plate;
+                        clip: true;
+                        Rectangle {
+                            x: 0px;
+                            y: 0px;
+                            height: parent.height;
+                            width: parent.width * max(0, min(100, root.upload-progress)) / 100;
+                            border-radius: 3px;
+                            background: Theme.accent-blue;
+                        }
+                    }
+                }
+            }
+
+            if root.active-files.length == 0: VerticalLayout {
+                vertical-stretch: 1;
+                alignment: center;
+                spacing: Theme.space-2;
+                Text { text: "Список пуст"; color: Theme.text-primary; font-size: Theme.font-base; font-weight: 600; horizontal-alignment: center; }
+                Text { text: "Для прикрепления файлов к заявке нажмите «Прикрепить файл» или на скрепку сверху"; color: Theme.text-muted; font-size: Theme.font-sm; wrap: word-wrap; horizontal-alignment: center; }
+            }
+            if root.active-files.length > 0: ListView {
+                vertical-stretch: 1;
+                for tf in root.active-files: Rectangle {
+                    height: 52px;
+                    border-radius: Theme.radius-sm;
+                    background: tf-t.has-hover ? Theme.bg-hover : Theme.bg-input;
+                    border-width: 1px;
+                    border-color: Theme.border-subtle;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 8px;
+                        spacing: 8px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            background: Theme.transparent-color;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        width: 20px;
+                                        height: 20px;
+                                        source: Theme.dark-mode ? @image-url("../assets/ui/file-dark.png") : @image-url("../assets/ui/file-light.png");
+                                        image-fit: contain;
+                                    }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text { text: tf.name; color: Theme.text-primary; font-size: Theme.font-sm; overflow: elide; }
+                                    Text { text: tf.size-label; color: Theme.text-muted; font-size: Theme.font-xs; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Text {
+                                        text: "Скачать";
+                                        color: Theme.text-link;
+                                        font-size: Theme.font-xs;
+                                        font-weight: 500;
+                                    }
+                                }
+                            }
+                            tf-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.download-file(tf.id, tf.name); }
+                            }
+                        }
+
+                        // Delete file button (opens confirmation dialog)
+                        VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 28px;
+                                width: del-hl.preferred-width + 12px;
+                                border-radius: Theme.radius-xs;
+                                background: del-ft.has-hover ? Theme.bg-error : Theme.transparent-color;
+                                border-width: 1px;
+                                border-color: del-ft.has-hover ? Theme.text-danger : Theme.border-subtle;
+                                del-hl := HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    spacing: 4px;
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Image {
+                                            width: 13px;
+                                            height: 13px;
+                                            source: Theme.dark-mode ? @image-url("../assets/ui/ctx-del-dark.png") : @image-url("../assets/ui/ctx-del-light.png");
+                                            image-fit: contain;
+                                        }
+                                    }
+                                    Text {
+                                        text: "Удалить";
+                                        color: del-ft.has-hover ? Theme.text-primary : Theme.text-danger;
+                                        font-size: Theme.font-xs;
+                                        font-weight: 500;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                del-ft := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.pending-del-file-id = tf.id;
+                                        root.pending-del-file-name = tf.name;
+                                        root.confirm-del-file-open = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

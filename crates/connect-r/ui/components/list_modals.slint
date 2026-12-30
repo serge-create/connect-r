@@ -1,0 +1,244 @@
+import { Theme } from "../theme.slint";
+import { ToggleSwitch } from "toggle_switch.slint";
+
+export component ContactsFilterModal inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <bool> only-unread: false;
+    in-out property <bool> only-online: false;
+    callback apply-clicked(bool, bool);
+    callback closed();
+
+    visible: root.open;
+    background: Theme.bg-dialog-backdrop;
+    TouchArea { clicked => { root.closed(); } }
+
+    Rectangle {
+        width: 380px;
+        height: body.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-dialog-body;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.shadow-lg;
+
+        TouchArea {}
+
+        body := VerticalLayout {
+            padding: Theme.space-5;
+            spacing: Theme.space-4;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Фильтр и настройка списка";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-lg;
+                    font-weight: 600;
+                }
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: Theme.radius-sm;
+                    background: xt.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 11px;
+                        height: 11px;
+                        x: 7.5px;
+                        y: 7.5px;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/close-dark.png") : @image-url("../assets/ui/close-light.png");
+                        image-fit: contain;
+                    }
+                    xt := TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Сортировка";
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                }
+                Text {
+                    text: "По последней активности";
+                    color: Theme.text-link;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Непрочитанные сообщения";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                }
+                ToggleSwitch { checked <=> root.only-unread; }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Пользователи в сети";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                }
+                ToggleSwitch { checked <=> root.only-online; }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-2;
+                Rectangle {
+                    height: 36px;
+                    width: 108px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    background: ct.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Text {
+                        text: "ОТМЕНИТЬ";
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    ct := TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+                Rectangle {
+                    height: 36px;
+                    width: 112px;
+                    border-radius: Theme.radius-sm;
+                    background: at.has-hover ? Theme.accent-blue-hover : Theme.accent-blue;
+                    Text {
+                        text: "ПРИМЕНИТЬ";
+                        color: Theme.white;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    at := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.apply-clicked(root.only-unread, root.only-online);
+                            root.closed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ClientsFilterModal inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <bool> fav: false;
+    in-out property <bool> open-treat: false;
+    in-out property <bool> unread: false;
+    in-out property <bool> my-resp: false;
+    callback closed();
+
+    visible: root.open;
+    background: Theme.bg-dialog-backdrop;
+    TouchArea { clicked => { root.closed(); } }
+
+    Rectangle {
+        width: 400px;
+        height: body.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-dialog-body;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.shadow-lg;
+
+        TouchArea {}
+
+        body := VerticalLayout {
+            padding: Theme.space-5;
+            spacing: Theme.space-3;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Фильтр клиентов";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-lg;
+                    font-weight: 600;
+                }
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: Theme.radius-sm;
+                    background: xt.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 11px;
+                        height: 11px;
+                        x: 7.5px;
+                        y: 7.5px;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/close-dark.png") : @image-url("../assets/ui/close-light.png");
+                        image-fit: contain;
+                    }
+                    xt := TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Представление списка"; color: Theme.text-secondary; font-size: Theme.font-md; }
+                Text { text: "Имя и компания"; color: Theme.text-link; font-size: Theme.font-md; }
+            }
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Сортировка"; color: Theme.text-secondary; font-size: Theme.font-md; }
+                Text { text: "По последней активности"; color: Theme.text-link; font-size: Theme.font-md; }
+            }
+            Rectangle { height: 1px; background: Theme.border-default; }
+            HorizontalLayout { alignment: space-between; Text { text: "Избранные"; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; } ToggleSwitch { checked <=> root.fav; } }
+            HorizontalLayout { alignment: space-between; Text { text: "Открытые обращения"; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; } ToggleSwitch { checked <=> root.open-treat; } }
+            HorizontalLayout { alignment: space-between; Text { text: "Непрочитанные сообщения"; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; } ToggleSwitch { checked <=> root.unread; } }
+            HorizontalLayout { alignment: space-between; Text { text: "Под моей ответственностью"; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; } ToggleSwitch { checked <=> root.my-resp; } }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-2;
+                Rectangle {
+                    height: 36px;
+                    width: 108px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    Text { text: "ОТМЕНИТЬ"; color: Theme.text-secondary; font-size: Theme.font-xs; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+                Rectangle {
+                    height: 36px;
+                    width: 112px;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.accent-blue;
+                    Text { text: "ПРИМЕНИТЬ"; color: Theme.white; font-size: Theme.font-xs; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+            }
+        }
+    }
+}

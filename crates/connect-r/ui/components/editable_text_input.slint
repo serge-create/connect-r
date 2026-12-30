@@ -1,0 +1,102 @@
+import { Theme } from "../theme.slint";
+
+/// Reusable TextInput with standard Windows context menu (Cut/Copy/Paste/Select All)
+/// and Latin + Cyrillic Ctrl+A/C/V/X keyboard shortcuts.
+export component EditableTextInput inherits FocusScope {
+    in-out property <string> text;
+    in property <color> text-color: Theme.text-primary;
+    in property <length> font-size: Theme.font-md;
+    in property <bool> single-line: true;
+    in property <bool> read-only: false;
+    in property <TextWrap> wrap: no-wrap;
+    in property <TextVerticalAlignment> v-align: center;
+    in property <TextHorizontalAlignment> h-align: left;
+    in property <int> focus-seq: 0;
+
+    out property <bool> input-focused: inp.has-focus;
+
+    callback edited();
+    callback accepted();
+
+    changed focus-seq => {
+        inp.focus();
+    }
+
+    public function focus-input() {
+        inp.focus();
+    }
+
+    public function select-all() {
+        inp.select-all();
+    }
+
+    capture-key-pressed(ev) => {
+        if !root.read-only
+            && ((ev.modifiers.control && (ev.text == "v" || ev.text == "V" || ev.text == "м" || ev.text == "М"))
+                || (ev.modifiers.shift && ev.text == Key.Insert))
+        {
+            inp.paste();
+            return accept;
+        }
+        if ev.modifiers.control && (ev.text == "c" || ev.text == "C" || ev.text == "с" || ev.text == "С" || ev.text == Key.Insert) {
+            inp.copy();
+            return accept;
+        }
+        if !root.read-only
+            && ev.modifiers.control && (ev.text == "x" || ev.text == "X" || ev.text == "ч" || ev.text == "Ч")
+        {
+            inp.cut();
+            return accept;
+        }
+        if ev.modifiers.control && (ev.text == "a" || ev.text == "A" || ev.text == "ф" || ev.text == "Ф") {
+            inp.select-all();
+            return accept;
+        }
+        return reject;
+    }
+
+    ContextMenuArea {
+        width: 100%;
+        height: 100%;
+
+        Menu {
+            MenuItem {
+                title: "Вырезать";
+                enabled: !root.read-only;
+                activated => { inp.cut(); }
+            }
+            MenuItem {
+                title: "Копировать";
+                activated => { inp.copy(); }
+            }
+            MenuItem {
+                title: "Вставить";
+                enabled: !root.read-only;
+                activated => { inp.paste(); }
+            }
+            MenuSeparator {}
+            MenuItem {
+                title: "Выделить всё";
+                activated => { inp.select-all(); }
+            }
+        }
+
+        inp := TextInput {
+            width: 100%;
+            height: 100%;
+            text <=> root.text;
+            color: root.text-color;
+            selection-background-color: Theme.accent-blue;
+            selection-foreground-color: Theme.white;
+            font-family: Theme.font-family;
+            font-size: root.font-size;
+            vertical-alignment: root.v-align;
+            horizontal-alignment: root.h-align;
+            single-line: root.single-line;
+            read-only: root.read-only;
+            wrap: root.wrap;
+            edited => { root.edited(); }
+            accepted => { root.accepted(); }
+        }
+    }
+}

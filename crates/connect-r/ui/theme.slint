@@ -1,0 +1,268 @@
+// Connect-R design tokens (Light + 4 color schemes & Dark)
+// ZERO hardcoded colors are allowed outside this file.
+export global Theme {
+    // Active theme controls
+    // dark-mode: true = Dark (fixed colors-dark.css), false = Light (colors.css + light-scheme)
+    in-out property <bool> dark-mode: true;
+    // 0 = Красная (Red), 1 = Зеленая (Green), 2 = Синяя (Blue), 3 = Серая (Gray)
+    in-out property <int> light-scheme: 1;
+    // Optional DPI-matched bilinear-smoothed chat background tile (set on HiDPI != 100%)
+    in-out property <image> chat-bg-tile;
+    in-out property <bool> has-chat-bg-tile: false;
+
+    // Light accent scheme (nav rail & accent hover)
+    out property <color> rail-bg: dark-mode ? #2C3240
+        : (light-scheme == 0 ? #AC2226
+        : (light-scheme == 1 ? #30774B
+        : (light-scheme == 2 ? #3E5F8A
+        : #3E4447)));
+    out property <color> rail-hover: dark-mode ? #3B4359
+        : (light-scheme == 0 ? #E93F46
+        : (light-scheme == 1 ? #2AAD5C
+        : (light-scheme == 2 ? #4F7EBC
+        : #696F71)));
+    out property <color> rail-regular: dark-mode ? #2C3240
+        : (light-scheme == 0 ? #D51F26
+        : (light-scheme == 1 ? #0F9944
+        : (light-scheme == 2 ? #346AB1
+        : #565C5F)));
+    out property <color> rail-active-bg: dark-mode ? #313B63
+        : (light-scheme == 0 ? #8C1B1E
+        : (light-scheme == 1 ? #245D3A
+        : (light-scheme == 2 ? #2E4A6E
+        : #2F3437)));
+    out property <color> rail-icon-tint: #FFFFFF;
+    out property <color> plus-btn-bg: dark-mode ? #4157A9 : #E5F4D6;
+    out property <color> plus-btn-hover: dark-mode ? #5675D4 : #D9F2B4;
+    out property <color> plus-btn-fg: dark-mode ? #FFFFFF : #0F9944;
+
+    // Backgrounds & surfaces (eyedropper-verified from TOKENS.md)
+    out property <color> bg-window: dark-mode ? #151925 : #FFFFFF;
+    out property <color> bg-header: dark-mode ? #141822 : #FDFDFF;
+    out property <color> bg-composer: dark-mode ? #151925 : #FFFFFF;
+    out property <color> bg-panel: dark-mode ? #212532 : #F6F6F6;
+    out property <color> bg-list: dark-mode ? #272B37 : #EBEBEB;
+    out property <color> bg-list-white: dark-mode ? #272B37 : #FFFFFF;
+    out property <color> bg-plate: dark-mode ? #2D3241 : #ECECEC;
+    out property <color> bg-hover: dark-mode ? #2E3446 : #E3F0F5;
+    out property <color> bg-selected: dark-mode ? #313B63 : #D5F2FA;
+    out property <color> bg-selected-soft: dark-mode ? #2D396166 : #D5F1F999;
+    out property <color> bg-popup: dark-mode ? #212532 : #FFFFFF;
+    out property <color> bg-popup-hover: dark-mode ? #2D3961 : #F6F6F6;
+    out property <color> bg-card: dark-mode ? #151925 : #FFFFFF;
+    out property <color> bg-settings-page: dark-mode ? #2C3240 : #ECECEC;
+    out property <color> bg-settings-nav: dark-mode ? #151925 : #FFFFFF;
+    out property <color> bg-settings-selected: dark-mode ? #2F3A62 : #D6F1F8;
+    out property <color> bg-settings-header: dark-mode ? #141824 : #FFFFFF;
+    out property <color> bg-home-page: dark-mode ? #151925 : #ECECEC;
+    out property <color> bg-home-card: dark-mode ? #1C212E : #FFFFFF;
+    out property <color> bg-side-panel: dark-mode ? #1C212E : #FFFFFF;
+    out property <color> bg-input: dark-mode ? #151925 : #FFFFFF;
+    out property <color> bg-input-readonly: dark-mode ? #212532 : #F2F2F2;
+    out property <color> bg-image-placeholder: dark-mode ? #212532 : #F6F6F6;
+    out property <color> bg-time-on-image: dark-mode ? #151925D9 : #292929D9;
+    out property <color> bg-dialog-backdrop: dark-mode ? #00000099 : #29292999;
+    out property <color> bg-dialog-body: dark-mode ? #2D3241 : #FFFFFF;
+    out property <color> bg-overlay: dark-mode ? #151925E6 : #FFFFFFE6;
+    out property <color> bg-error: dark-mode ? #A42828 : #F9D0D2;
+    out property <color> bg-info: dark-mode ? #246FA5 : #D5F1F9;
+    out property <color> bg-search-highlight: #B0E6FF;
+    out property <color> text-search-highlight: #151925;
+
+    // Tooltip (always dark in both themes per nav_bar.md & COMPONENTS.md)
+    out property <color> bg-tooltip: #2B2E33;
+    out property <color> text-tooltip: #FFFFFF;
+
+    // Bubbles (eyedropper-verified from TOKENS.md)
+    out property <color> bg-bubble-in: dark-mode ? #3E4260 : #F6EDEA;
+    out property <color> bg-bubble-in-alt: dark-mode ? #2D3961 : #ECECEC;
+    out property <color> bg-bubble-out: dark-mode ? #3953A7 : #D4F2FA;
+    out property <color> bg-bubble-sys: dark-mode ? #2D3341 : #FBF9E4;
+    out property <color> bg-ticket-sys: dark-mode ? #2D3961 : #D5F1F9;
+    out property <color> bg-date-pill: dark-mode ? #212532D9 : #EBEBEBD9;
+    out property <color> bg-ticket-summary: dark-mode ? #2D3961 : #F6F6F6;
+
+    // Auth tokens
+    out property <color> auth-bg: dark-mode ? #151925 : #FFFFFF;
+    out property <color> auth-underline: dark-mode ? #1D88D5 : #D51F26;
+
+    // Shadows (all moved into Theme)
+    out property <color> shadow-sm: dark-mode ? #00000060 : #00000028;
+    out property <color> shadow-md: dark-mode ? #00000080 : #00000038;
+    out property <color> shadow-lg: dark-mode ? #00000099 : #00000048;
+
+    // Borders
+    out property <color> border-default: dark-mode ? #3B4359 : #D8D8D8;
+    out property <color> border-subtle: dark-mode ? #2D3241 : #E6E6E6;
+    out property <color> border-hover: dark-mode ? #677392 : #B9B9B9;
+    out property <color> border-active: dark-mode ? #1D88D5 : #0099C0;
+    out property <color> border-error: dark-mode ? #E53030 : #D51F26;
+
+    // Text
+    out property <color> text-primary: dark-mode ? #FFFFFF : #292929;
+    out property <color> text-secondary: dark-mode ? #D4D9E4 : #747474;
+    out property <color> text-muted: dark-mode ? #78839F : #949494;
+    out property <color> text-on-accent: #FFFFFF;
+    out property <color> text-on-image: dark-mode ? #D4D9E4 : #FFFFFF;
+    out property <color> text-link: dark-mode ? #43A7EF : #0099C0;
+    out property <color> text-link-out: dark-mode ? #E3F2FD : #007799;
+    out property <color> text-danger: dark-mode ? #FB5454 : #D51F26;
+    out property <color> text-error: dark-mode ? #E53030 : #D51F26;
+    out property <color> text-prefix-own: dark-mode ? #43A7EF : #0099C0;
+    out property <color> text-prefix-other: dark-mode ? #6EC66D : #78B81C;
+    out property <color> text-bubble-in: dark-mode ? #FFFFFF : #292929;
+    out property <color> text-bubble-out: dark-mode ? #FFFFFF : #292929;
+    out property <color> text-bubble-meta-in: dark-mode ? #B6BDD0 : #747474;
+    out property <color> text-bubble-meta-out: dark-mode ? #C9D6F2 : #5F7A84;
+    out property <color> text-bubble-deleted-in: dark-mode ? #C6CDDF : #757575;
+    out property <color> text-bubble-deleted-out: dark-mode ? #D6E1FA : #5A737D;
+    out property <color> text-bubble-sys: dark-mode ? #D4D9E4 : #5A553B;
+
+    // Accents & buttons
+    out property <color> accent-blue: dark-mode ? #1D88D5 : #0099C0;
+    out property <color> accent-blue-hover: dark-mode ? #43A7EF : #19A8CC;
+    out property <color> accent-blue-dark: dark-mode ? #246FA5 : #0387A9;
+    out property <color> send-btn-bg: dark-mode ? #1E87CB : #009ABC;
+    out property <color> send-btn-hover: dark-mode ? #43A7EF : #19A8CC;
+    out property <color> accent-indigo: #3954A6;
+    out property <color> accent-indigo-hover: #5675D4;
+    out property <color> accent-green: dark-mode ? #56AE54 : #8DCA35;
+    out property <color> accent-green-dark: dark-mode ? #4E8C4D : #78B81C;
+    out property <color> accent-green-hover: dark-mode ? #6EC66D : #A6DD57;
+    out property <color> accent-orange: dark-mode ? #D58B1D : #F38E3F;
+    out property <color> accent-red: dark-mode ? #C93434 : #D51F26;
+    out property <color> accent-red-hover: dark-mode ? #FB5454 : #E93F46;
+    out property <color> status-pill-online: dark-mode ? #67B166 : #95CA4D;
+    out property <color> remote-new-btn: dark-mode ? #3B55A0 : #90CA3E;
+    out property <color> remote-new-btn-hover: dark-mode ? #5675D4 : #A6DD57;
+
+    // Toggles & controls
+    out property <color> toggle-off: dark-mode ? #3B4359 : #949494;
+    out property <color> toggle-on: dark-mode ? #3954A6 : #8DCA35;
+    out property <color> toggle-disabled-off: dark-mode ? #2D3241 : #CCCCCC;
+    out property <color> toggle-disabled-on: dark-mode ? #2D3961 : #C2DE9B;
+    out property <color> toggle-knob: #FFFFFF;
+
+    // Reactions & quotes
+    out property <color> quote-line: dark-mode ? #1D88D5 : #0099C0;
+    out property <color> quote-author-own: dark-mode ? #43A7EF : #0099C0;
+    out property <color> reaction-own: dark-mode ? #1D88D5 : #91DEF4;
+    out property <color> reaction-other: dark-mode ? #3954A6 : #D5F1F9;
+    out property <color> reaction-hover: dark-mode ? #5675D4 : #BFEEFA;
+
+    // Presence
+    out property <color> status-online: dark-mode ? #56AE54 : #8DCA35;
+    out property <color> status-away: dark-mode ? #D58B1D : #F8A15D;
+    out property <color> status-busy: dark-mode ? #C93434 : #D51F26;
+    out property <color> status-offline: dark-mode ? #78839F : #A4A4A4;
+    out property <color> status-cloud: dark-mode ? #1D88D5 : #0099C0;
+
+    // Ticket statuses
+    out property <color> ticket-new: dark-mode ? #1D88D5 : #0387A9;
+    out property <color> ticket-wait: dark-mode ? #D58B1D : #F38E3F;
+    out property <color> ticket-work: dark-mode ? #56AE54 : #78B81C;
+    out property <color> ticket-reject: dark-mode ? #E53030 : #AC2226;
+    out property <color> ticket-closed: dark-mode ? #78839F : #555555;
+
+    // Light scheme preview swatches
+    out property <color> swatch-red: #D51F26;
+    out property <color> swatch-green: #0F9944;
+    out property <color> swatch-blue: #346AB1;
+    out property <color> swatch-gray: #565C5F;
+
+    // Neutral utility
+    out property <color> white: #FFFFFF;
+    out property <color> transparent-color: #00000000;
+    out property <color> admin-crown: #F2B92C;
+    out property <color> hover-tint: dark-mode ? #FFFFFF14 : #0000000D;
+
+    // Typography
+    out property <string> font-family: "Segoe UI";
+    out property <length> font-2xs: 10px;
+    out property <length> font-xs: 11px;
+    out property <length> font-sm: 12px;
+    out property <length> font-md: 13px;
+    out property <length> font-base: 14px;
+    out property <length> font-lg: 15px;
+    out property <length> font-xl: 18px;
+    out property <length> font-2xl: 22px;
+
+    // Radii
+    out property <length> radius-xs: 4px;
+    out property <length> radius-sm: 6px;
+    out property <length> radius-md: 8px;
+    out property <length> radius-lg: 12px;
+    out property <length> radius-xl: 16px;
+    out property <length> radius-pill: 18px;
+
+    // Spacing
+    out property <length> space-1: 4px;
+    out property <length> space-2: 8px;
+    out property <length> space-3: 12px;
+    out property <length> space-4: 16px;
+    out property <length> space-5: 20px;
+    out property <length> space-6: 24px;
+
+    // Layout dimensions
+    out property <length> nav-rail-width: 56px;
+    out property <length> header-height: 56px;
+    out property <length> chat-row-height: 66px;
+    out property <length> avatar-xs: 28px;
+    out property <length> avatar-sm: 32px;
+    out property <length> avatar-md: 36px;
+    out property <length> avatar-lg: 40px;
+    out property <length> avatar-xl: 56px;
+    out property <length> composer-min-height: 52px;
+    out property <length> send-button-size: 36px;
+
+    // Deterministic avatar background palette
+    public pure function avatar-color(idx: int) -> color {
+        if idx == 0 { return #EFB55F; }
+        if idx == 1 { return #7BC1F3; }
+        if idx == 2 { return #77D175; }
+        if idx == 3 { return #8C97AD; }
+        if idx == 4 { return #F36868; }
+        if idx == 5 { return #5675D4; }
+        if idx == 6 { return #4DB6AC; }
+        return #9C7CE3;
+    }
+
+    // Group chat author name palette (high contrast in both themes)
+    public pure function author-color(idx: int) -> color {
+        if dark-mode {
+            if idx == 0 { return #6EC66D; }
+            if idx == 1 { return #EFB55F; }
+            if idx == 2 { return #7BC1F3; }
+            if idx == 3 { return #FF9F9F; }
+            if idx == 4 { return #A5EEA4; }
+            if idx == 5 { return #C9E8FF; }
+            if idx == 6 { return #80CBC4; }
+            return #B39DDB;
+        }
+        if idx == 0 { return #2D8A3E; }
+        if idx == 1 { return #C47A14; }
+        if idx == 2 { return #0387A9; }
+        if idx == 3 { return #C0392B; }
+        if idx == 4 { return #3F8F29; }
+        if idx == 5 { return #346AB1; }
+        if idx == 6 { return #00838F; }
+        return #6C3DC7;
+    }
+
+    public pure function presence-color(kind: int) -> color {
+        // 0 offline, 1 connecting, 2 cloud, 3 away, 4 reroute, 5 busy, 6 dnd, 7 online, 8 call
+        if kind == 7 { return Theme.status-online; }
+        if kind == 3 || kind == 4 { return Theme.status-away; }
+        if kind == 5 || kind == 6 || kind == 8 { return Theme.status-busy; }
+        if kind == 2 { return Theme.status-cloud; }
+        return Theme.status-offline;
+    }
+
+    public pure function ticket-status-color(kind: int) -> color {
+        if kind == 0 { return Theme.ticket-new; }
+        if kind == 1 { return Theme.ticket-wait; }
+        if kind == 2 { return Theme.ticket-work; }
+        if kind == 3 { return Theme.ticket-reject; }
+        return Theme.ticket-closed;
+    }
+}

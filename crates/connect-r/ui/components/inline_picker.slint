@@ -1,0 +1,195 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { SelectableContactData } from "../types.slint";
+import { Avatar } from "avatar.slint";
+
+export component InlinePickerPanel inherits Rectangle {
+    in property <string> title: "Выберите участников";
+    in property <bool> show-tabs: false;
+    in property <[SelectableContactData]> items;
+    in property <int> selected-count: 0;
+    in property <string> confirm-label: "Далее";
+    in-out property <int> active-tab: 0; // 0 Коллеги, 1 Клиенты, 2 Линии
+
+    callback toggle-item(string);
+    callback confirm-clicked();
+    callback closed();
+
+    background: Theme.bg-side-panel;
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Header
+        HorizontalLayout {
+            height: Theme.header-height;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-3;
+            alignment: space-between;
+
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-lg;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: cl-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 12px;
+                        height: 12px;
+                        x: 9px;
+                        y: 9px;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/close-dark.png") : @image-url("../assets/ui/close-light.png");
+                        image-fit: contain;
+                    }
+                    cl-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.closed(); }
+                    }
+                }
+            }
+        }
+
+        if root.show-tabs: HorizontalLayout {
+            height: 36px;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            spacing: Theme.space-4;
+
+            for tab[idx] in [
+                { label: "Коллеги" },
+                { label: "Клиенты" },
+                { label: "Линии" },
+            ]: Rectangle {
+                width: tb-lbl.preferred-width + 8px;
+                tb-lbl := Text {
+                    text: tab.label;
+                    color: root.active-tab == idx ? Theme.text-primary : Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-md;
+                    font-weight: root.active-tab == idx ? 600 : 400;
+                    vertical-alignment: center;
+                }
+                if root.active-tab == idx: Rectangle {
+                    y: parent.height - 2px;
+                    height: 2px;
+                    background: Theme.accent-blue;
+                }
+                TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.active-tab = idx; }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-default; }
+
+        ListView {
+            vertical-stretch: 1;
+            content-width: self.width;
+            for c in root.items: Rectangle {
+                height: 58px;
+                background: ct.has-hover ? Theme.bg-hover : Theme.transparent-color;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-4;
+                    padding-right: Theme.space-4;
+                    spacing: Theme.space-3;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Avatar {
+                            size: Theme.avatar-md;
+                            letter: c.letter;
+                            color-idx: c.color-idx;
+                        }
+                    }
+
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        Text {
+                            text: c.title;
+                            color: Theme.text-primary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-base;
+                            font-weight: 500;
+                            overflow: elide;
+                        }
+                        if c.subtitle != "": Text {
+                            text: c.subtitle;
+                            color: Theme.text-muted;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-xs;
+                            overflow: elide;
+                        }
+                    }
+
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: 22px;
+                            height: 22px;
+                            source: c.selected
+                                ? (Theme.dark-mode ? @image-url("../assets/ui/check-on-dark.png") : @image-url("../assets/ui/check-on-light.png"))
+                                : (Theme.dark-mode ? @image-url("../assets/ui/check-off-dark.png") : @image-url("../assets/ui/check-off-light.png"));
+                            image-fit: contain;
+                        }
+                    }
+                }
+
+                ct := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-item(c.chat-key); }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-default; }
+
+        HorizontalLayout {
+            height: 56px;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            alignment: space-between;
+
+            Text {
+                text: "Выбрано " + root.selected-count;
+                color: Theme.text-secondary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-md;
+                vertical-alignment: center;
+            }
+
+            Rectangle {
+                height: 36px;
+                width: 112px;
+                border-radius: Theme.radius-sm;
+                background: root.selected-count > 0 ? Theme.accent-blue : Theme.bg-plate;
+                Text {
+                    text: root.confirm-label;
+                    color: root.selected-count > 0 ? Theme.white : Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-md;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                TouchArea {
+                    enabled: root.selected-count > 0;
+                    mouse-cursor: pointer;
+                    clicked => { root.confirm-clicked(); }
+                }
+            }
+        }
+    }
+}

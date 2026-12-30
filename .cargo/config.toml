@@ -1,0 +1,10 @@
+# Shared Cargo build cache for the root workspace.
+[build]
+target-dir = ".cargo-target"
+
+# Uses MSVC link.exe by default so fresh checkouts and CI work out of the box.
+# For fast lld-link linking (zero RUSTFLAGS, auto-reuses rustc's bundled rust-lld.exe):
+#   Local shell:      . .\scripts\enable-lld.ps1
+#   Persist for user: . .\scripts\enable-lld.ps1 -PersistUserEnv
+#   Release script:   scripts\build-release.ps1 auto-enables lld-link (opt out: -NoLld)
+#   GitHub Actions:   set CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=lld-link (or run scripts\enable-lld.ps1)

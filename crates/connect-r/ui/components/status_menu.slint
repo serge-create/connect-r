@@ -1,0 +1,296 @@
+import { Theme } from "../theme.slint";
+
+component StatusCaretDownIcon inherits Path {
+    in property <color> fill-color: Theme.text-muted;
+    width: 8px;
+    height: 5px;
+    viewbox-width: 8;
+    viewbox-height: 5;
+    fill: root.fill-color;
+    stroke: Theme.transparent-color;
+    MoveTo { x: 0.5; y: 0.5; }
+    LineTo { x: 7.5; y: 0.5; }
+    LineTo { x: 4.0; y: 4.5; }
+    Close {}
+}
+
+component StatusRow inherits Rectangle {
+    in property <string> label;
+    in property <string> hotkey;
+    in property <int> dot-kind: 7;
+    in property <bool> show-dot: true;
+    callback clicked();
+
+    height: 36px;
+    border-radius: Theme.radius-sm;
+    background: t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color;
+
+    HorizontalLayout {
+        padding-left: Theme.space-3;
+        padding-right: Theme.space-3;
+        spacing: Theme.space-2;
+
+        if root.show-dot: VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 10px;
+                height: 10px;
+                border-radius: 5px;
+                background: Theme.presence-color(root.dot-kind);
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: Theme.text-primary;
+            font-family: Theme.font-family;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+        }
+
+        Text {
+            text: root.hotkey;
+            color: Theme.text-muted;
+            font-family: Theme.font-family;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component StatusMenuPopup inherits Rectangle {
+    in property <bool> open: false;
+    in property <bool> show-extended: true;
+    callback status-selected(int);
+    callback extended-clicked();
+    callback closed();
+
+    visible: root.open;
+    width: 280px;
+    height: col.preferred-height;
+    border-radius: Theme.radius-md;
+    background: Theme.bg-popup;
+    border-width: 1px;
+    border-color: Theme.border-default;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: Theme.shadow-md;
+
+    col := VerticalLayout {
+        padding: 4px;
+        spacing: 2px;
+
+        StatusRow { label: "Свободен"; hotkey: "Alt+1"; dot-kind: 7; clicked => { root.status-selected(7); root.closed(); } }
+        StatusRow { label: "Нет на месте"; hotkey: "Alt+2"; dot-kind: 3; clicked => { root.status-selected(3); root.closed(); } }
+        StatusRow { label: "Занят для новых обращений"; hotkey: "Alt+3"; dot-kind: 5; clicked => { root.status-selected(5); root.closed(); } }
+        StatusRow { label: "Не беспокоить"; hotkey: "Alt+4"; dot-kind: 6; clicked => { root.status-selected(6); root.closed(); } }
+
+        if root.show-extended: Rectangle { height: 1px; background: Theme.border-default; }
+        if root.show-extended: StatusRow {
+            label: "Расширенный статус";
+            hotkey: "Alt+5";
+            show-dot: false;
+            clicked => { root.extended-clicked(); root.closed(); }
+        }
+    }
+}
+
+export component ExtendedStatusDialog inherits Rectangle {
+    in property <bool> open: false;
+    in-out property <string> selected-status: "Выберите расширенный статус";
+    in-out property <string> auto-off: "Никогда";
+    callback apply-clicked(string);
+    callback closed();
+
+    visible: root.open;
+    background: Theme.bg-dialog-backdrop;
+
+    TouchArea {
+        clicked => { root.closed(); }
+    }
+
+    Rectangle {
+        width: 420px;
+        height: body.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-dialog-body;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.shadow-lg;
+
+        TouchArea {}
+
+        body := VerticalLayout {
+            padding: Theme.space-5;
+            spacing: Theme.space-4;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Управление расширенным статусом";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-lg;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: Theme.radius-sm;
+                    background: x-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 12px;
+                        height: 12px;
+                        x: 8px;
+                        y: 8px;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/close-dark.png") : @image-url("../assets/ui/close-light.png");
+                        image-fit: contain;
+                    }
+                    x-t := TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Расширенный статус *";
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-sm;
+                }
+                Rectangle {
+                    height: 38px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    background: Theme.bg-input;
+                    HorizontalLayout {
+                        padding-left: Theme.space-3;
+                        padding-right: Theme.space-3;
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.selected-status;
+                            color: Theme.text-primary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-md;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            StatusCaretDownIcon { fill-color: Theme.text-muted; }
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if root.selected-status == "Выберите расширенный статус" {
+                                root.selected-status = "На совещании";
+                            } else if root.selected-status == "На совещании" {
+                                root.selected-status = "Обед";
+                            } else {
+                                root.selected-status = "Выберите расширенный статус";
+                            }
+                        }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: "Автоматическое отключение";
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-sm;
+                }
+                Rectangle {
+                    height: 38px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    background: Theme.bg-input;
+                    HorizontalLayout {
+                        padding-left: Theme.space-3;
+                        padding-right: Theme.space-3;
+                        spacing: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.auto-off;
+                            color: Theme.text-primary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-md;
+                            vertical-alignment: center;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            StatusCaretDownIcon { fill-color: Theme.text-muted; }
+                        }
+                    }
+                    TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.auto-off = root.auto-off == "Никогда" ? "Через 1 час" : "Никогда";
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-2;
+
+                Rectangle {
+                    height: 36px;
+                    width: 112px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    background: c-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Text {
+                        text: "ОТМЕНИТЬ";
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    c-t := TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+
+                Rectangle {
+                    height: 36px;
+                    width: 116px;
+                    border-radius: Theme.radius-sm;
+                    background: a-t.has-hover ? Theme.accent-blue-hover : Theme.accent-blue;
+                    Text {
+                        text: "ПРИМЕНИТЬ";
+                        color: Theme.white;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    a-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.apply-clicked(root.selected-status);
+                            root.closed();
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

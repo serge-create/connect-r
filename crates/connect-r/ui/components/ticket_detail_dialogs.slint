@@ -1,0 +1,395 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TicketOptionData } from "../types.slint";
+
+export component TicketDetailDialogs inherits Rectangle {
+    in property <[TicketOptionData]> ticket-statuses;
+    in property <[TicketOptionData]> ticket-kinds;
+    in property <[TicketOptionData]> ticket-types;
+    in property <[TicketOptionData]> ticket-channels;
+    in property <[TicketOptionData]> ticket-executors;
+    in property <string> active-number: "";
+    in property <string> active-subscription-label: "Не отслеживаю";
+
+    in-out property <string> active-status-id: "";
+    in-out property <string> active-status: "";
+    in-out property <string> active-priority-code: "STANDARD";
+    in-out property <string> active-priority: "";
+    in-out property <string> active-executor-id: "";
+    in-out property <string> active-executor: "";
+    in-out property <string> active-channel-id: "";
+    in-out property <string> active-channel: "";
+    in-out property <string> active-type-id: "";
+    in-out property <string> active-type: "";
+    in-out property <string> active-kind-id: "";
+    in-out property <string> active-kind: "";
+
+    in-out property <bool> shadow-menu-open: false;
+    in-out property <bool> confirm-shadow-open: false;
+    in-out property <bool> pending-shadow-sub: false;
+    in-out property <string> pending-shadow-type: "none";
+    in-out property <string> pending-shadow-label: "";
+    in-out property <bool> confirm-save-open: false;
+    in-out property <bool> pending-save-close: false;
+    in-out property <bool> confirm-del-msg-open: false;
+    in-out property <string> pending-del-msg-id: "";
+    in-out property <bool> confirm-del-file-open: false;
+    in-out property <string> pending-del-file-id: "";
+    in-out property <string> pending-del-file-name: "";
+    in-out property <int> param-picker-kind: 0;
+
+    callback save-edit(bool);
+    callback set-shadowing(bool, string);
+    callback delete-message(string);
+    callback delete-file(string);
+
+    background: Theme.transparent-color;
+
+    // Shadowing selector popup
+    if root.shadow-menu-open: Rectangle {
+        background: Theme.transparent-color;
+        TouchArea { clicked => { root.shadow-menu-open = false; } }
+        Rectangle {
+            x: 210px;
+            y: 48px;
+            width: 248px;
+            height: sh-vl.preferred-height;
+            border-radius: Theme.radius-sm;
+            background: Theme.bg-popup;
+            border-width: 1px;
+            border-color: Theme.border-default;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: Theme.shadow-md;
+            sh-vl := VerticalLayout {
+                padding: 4px;
+                for opt in [
+                    { label: "Отслеживаю все", sub: true, kind: "full" },
+                    { label: "Отслеживаю только сообщения", sub: true, kind: "messages" },
+                    { label: "Не отслеживаю", sub: false, kind: "none" },
+                ]: Rectangle {
+                    height: 32px;
+                    border-radius: Theme.radius-xs;
+                    background: root.active-subscription-label == opt.label ? Theme.bg-selected : (sht.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                    Text { x: 10px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-sm; vertical-alignment: center; }
+                    sht := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.shadow-menu-open = false;
+                            root.pending-shadow-sub = opt.sub;
+                            root.pending-shadow-type = opt.kind;
+                            root.pending-shadow-label = opt.label;
+                            root.confirm-shadow-open = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Shared parameter picker modal (Status / Executor / Channel / Type / Kind / Priority)
+    if root.param-picker-kind != 0: Rectangle {
+        background: Theme.bg-dialog-backdrop;
+        TouchArea { clicked => { root.param-picker-kind = 0; } }
+        Rectangle {
+            width: 360px;
+            height: root.param-picker-kind == 6 ? 210px : 340px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-dialog-body;
+            border-width: 1px;
+            border-color: Theme.border-default;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: Theme.shadow-lg;
+            TouchArea {}
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-2;
+                Text {
+                    text: root.param-picker-kind == 1 ? "Выберите статус"
+                        : root.param-picker-kind == 2 ? "Назначить исполнителя"
+                        : root.param-picker-kind == 3 ? "Выберите канал"
+                        : root.param-picker-kind == 4 ? "Выберите услугу"
+                        : root.param-picker-kind == 5 ? "Выберите вид работ"
+                        : "Выберите приоритет";
+                    color: Theme.text-primary; font-size: Theme.font-base; font-weight: 600;
+                }
+                if root.param-picker-kind == 6: VerticalLayout {
+                    vertical-stretch: 1;
+                    spacing: 4px;
+                    for p in [
+                        { code: "HIGH", label: "Высокий", kind: 2 },
+                        { code: "STANDARD", label: "Стандартный", kind: 1 },
+                        { code: "LOW", label: "Низкий", kind: 0 },
+                    ]: Rectangle {
+                        height: 36px;
+                        border-radius: Theme.radius-xs;
+                        background: root.active-priority-code == p.code ? Theme.bg-selected : (pt.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 10px;
+                            spacing: 8px;
+                            VerticalLayout {
+                                alignment: center;
+                                Image {
+                                    width: 14px; height: 14px;
+                                    source: p.kind == 2
+                                        ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-high-dark.png") : @image-url("../assets/ui/t-prio-high-light.png"))
+                                        : p.kind == 0
+                                        ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-low-dark.png") : @image-url("../assets/ui/t-prio-low-light.png"))
+                                        : (Theme.dark-mode ? @image-url("../assets/ui/t-prio-std-dark.png") : @image-url("../assets/ui/t-prio-std-light.png"));
+                                    image-fit: contain;
+                                }
+                            }
+                            Text { text: p.label; color: Theme.text-primary; font-size: Theme.font-sm; vertical-alignment: center; }
+                        }
+                        pt := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.active-priority-code = p.code;
+                                root.active-priority = p.label;
+                                root.param-picker-kind = 0;
+                            }
+                        }
+                    }
+                }
+                if root.param-picker-kind != 6: ListView {
+                    vertical-stretch: 1;
+                    for opt in (root.param-picker-kind == 1 ? root.ticket-statuses
+                        : root.param-picker-kind == 2 ? root.ticket-executors
+                        : root.param-picker-kind == 3 ? root.ticket-channels
+                        : root.param-picker-kind == 4 ? root.ticket-kinds
+                        : root.ticket-types): Rectangle {
+                        height: 34px;
+                        border-radius: Theme.radius-xs;
+                        background: ((root.param-picker-kind == 1 && opt.id == root.active-status-id)
+                            || (root.param-picker-kind == 2 && opt.id == root.active-executor-id)
+                            || (root.param-picker-kind == 3 && opt.id == root.active-channel-id)
+                            || (root.param-picker-kind == 4 && opt.id == root.active-kind-id)
+                            || (root.param-picker-kind == 5 && opt.id == root.active-type-id))
+                            ? Theme.bg-selected
+                            : (opt-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                        Text { x: 10px; width: parent.width - 20px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide; }
+                        opt-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                if root.param-picker-kind == 1 {
+                                    root.active-status-id = opt.id;
+                                    root.active-status = opt.label;
+                                } else if root.param-picker-kind == 2 {
+                                    root.active-executor-id = opt.id;
+                                    root.active-executor = opt.label;
+                                } else if root.param-picker-kind == 3 {
+                                    root.active-channel-id = opt.id;
+                                    root.active-channel = opt.label;
+                                } else if root.param-picker-kind == 4 {
+                                    root.active-kind-id = opt.id;
+                                    root.active-kind = opt.label;
+                                } else if root.param-picker-kind == 5 {
+                                    root.active-type-id = opt.id;
+                                    root.active-type = opt.label;
+                                }
+                                root.param-picker-kind = 0;
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    Rectangle {
+                        height: 32px; width: 92px; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border-default;
+                        Text { text: "Отмена"; color: Theme.text-secondary; font-size: Theme.font-sm; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.param-picker-kind = 0; } }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirm save modal
+    if root.confirm-save-open: Rectangle {
+        background: Theme.bg-dialog-backdrop;
+        TouchArea { clicked => { root.confirm-save-open = false; } }
+        Rectangle {
+            width: 380px;
+            height: 152px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-dialog-body;
+            border-width: 1px;
+            border-color: Theme.border-default;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: Theme.shadow-lg;
+            TouchArea {}
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+                Text { text: "Сохранить изменения?"; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: 600; }
+                Text { text: "Применить внесённые правки в заявке " + root.active-number + "?"; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.space-2;
+                    Rectangle {
+                        height: 34px; width: 96px; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border-default;
+                        Text { text: "Отмена"; color: Theme.text-secondary; font-size: Theme.font-sm; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.confirm-save-open = false; } }
+                    }
+                    Rectangle {
+                        height: 34px; width: 120px; border-radius: Theme.radius-sm; background: Theme.accent-green;
+                        Text { text: "Сохранить"; color: Theme.white; font-size: Theme.font-sm; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.confirm-save-open = false;
+                                root.save-edit(root.pending-save-close);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirm shadowing change modal
+    if root.confirm-shadow-open: Rectangle {
+        background: Theme.bg-dialog-backdrop;
+        TouchArea { clicked => { root.confirm-shadow-open = false; } }
+        Rectangle {
+            width: 390px;
+            height: 158px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-dialog-body;
+            border-width: 1px;
+            border-color: Theme.border-default;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: Theme.shadow-lg;
+            TouchArea {}
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+                Text { text: "Изменить отслеживание?"; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: 600; }
+                Text { text: "Установить режим «" + root.pending-shadow-label + "» для заявки " + root.active-number + "?"; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.space-2;
+                    Rectangle {
+                        height: 34px; width: 96px; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border-default;
+                        Text { text: "Отмена"; color: Theme.text-secondary; font-size: Theme.font-sm; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.confirm-shadow-open = false; } }
+                    }
+                    Rectangle {
+                        height: 34px; width: 128px; border-radius: Theme.radius-sm; background: Theme.accent-blue;
+                        Text { text: "Подтвердить"; color: Theme.white; font-size: Theme.font-sm; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.confirm-shadow-open = false;
+                                root.set-shadowing(root.pending-shadow-sub, root.pending-shadow-type);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirm delete ticket comment modal
+    if root.confirm-del-msg-open: Rectangle {
+        background: Theme.bg-dialog-backdrop;
+        TouchArea { clicked => { root.confirm-del-msg-open = false; } }
+        Rectangle {
+            width: 360px;
+            height: 148px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-dialog-body;
+            border-width: 1px;
+            border-color: Theme.border-default;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: Theme.shadow-lg;
+            TouchArea {}
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+                Text { text: "Удалить комментарий?"; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: 600; }
+                Text { text: "Комментарий будет удалён из истории заявки."; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.space-2;
+                    Rectangle {
+                        height: 34px; width: 96px; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border-default;
+                        Text { text: "Отмена"; color: Theme.text-secondary; font-size: Theme.font-sm; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.confirm-del-msg-open = false; } }
+                    }
+                    Rectangle {
+                        height: 34px; width: 112px; border-radius: Theme.radius-sm; background: Theme.bg-error;
+                        Text { text: "Удалить"; color: Theme.white; font-size: Theme.font-sm; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.confirm-del-msg-open = false;
+                                root.delete-message(root.pending-del-msg-id);
+                                root.pending-del-msg-id = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Confirm delete ticket file modal
+    if root.confirm-del-file-open: Rectangle {
+        background: Theme.bg-dialog-backdrop;
+        TouchArea { clicked => { root.confirm-del-file-open = false; } }
+        Rectangle {
+            width: 390px;
+            height: 158px;
+            x: (parent.width - self.width) / 2;
+            y: (parent.height - self.height) / 2;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-dialog-body;
+            border-width: 1px;
+            border-color: Theme.border-default;
+            drop-shadow-blur: 20px;
+            drop-shadow-color: Theme.shadow-lg;
+            TouchArea {}
+            VerticalLayout {
+                padding: Theme.space-4;
+                spacing: Theme.space-3;
+                Text { text: "Удалить файл?"; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: 600; }
+                Text { text: "Файл «" + root.pending-del-file-name + "» будет удалён из заявки " + root.active-number + "."; color: Theme.text-secondary; font-size: Theme.font-sm; wrap: word-wrap; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: Theme.space-2;
+                    Rectangle {
+                        height: 34px; width: 96px; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border-default;
+                        Text { text: "Отмена"; color: Theme.text-secondary; font-size: Theme.font-sm; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea { mouse-cursor: pointer; clicked => { root.confirm-del-file-open = false; } }
+                    }
+                    Rectangle {
+                        height: 34px; width: 112px; border-radius: Theme.radius-sm; background: Theme.bg-error;
+                        Text { text: "Удалить"; color: Theme.white; font-size: Theme.font-sm; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.confirm-del-file-open = false;
+                                root.delete-file(root.pending-del-file-id);
+                                root.pending-del-file-id = "";
+                                root.pending-del-file-name = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

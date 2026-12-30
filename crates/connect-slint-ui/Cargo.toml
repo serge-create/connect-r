@@ -1,0 +1,15 @@
+[package]
+name = "connect-slint-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+slint = { version = "1.19.1", default-features = false, features = ["std", "compat-1-2"] }
+
+[build-dependencies]
+slint-build = "1.19.1"

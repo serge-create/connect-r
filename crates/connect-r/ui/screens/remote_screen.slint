@@ -1,0 +1,231 @@
+import { Theme } from "../theme.slint";
+import { EditableTextInput } from "../components/editable_text_input.slint";
+
+export component RemoteScreen inherits Rectangle {
+    in property <bool> demo-mode: false;
+    in property <bool> is-online: false;
+    in property <string> access-code: "";
+    in-out property <string> search-text: "";
+    in property <int> focus-seq: 0;
+    callback open-ra-settings();
+    callback copy-code(string);
+
+    changed focus-seq => { remote-srch.focus-input(); }
+
+    property <bool> show-tip: false;
+
+    background: Theme.bg-window;
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Top search + disabled 'Новый сеанс' button
+        HorizontalLayout {
+            height: Theme.header-height;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            spacing: Theme.space-3;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-pill;
+                    background: Theme.bg-panel;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-3;
+                    spacing: 8px;
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: 14px;
+                            height: 14px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/search-dark.png") : @image-url("../assets/ui/search-light.png");
+                            image-fit: contain;
+                            opacity: 0.75;
+                        }
+                    }
+                    remote-srch := EditableTextInput {
+                        horizontal-stretch: 1;
+                        text <=> root.search-text;
+                        font-size: Theme.font-md;
+                    }
+                }
+                if root.search-text == "": Text {
+                    x: 36px;
+                    height: parent.height;
+                    text: "Поиск сеанса (Ctrl+F)";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                }
+            }
+            }
+
+            // Disabled per Section 3 ('Не делать функционально: звонки, видеоконференции, RDA')
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 36px;
+                    width: 136px;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.bg-plate;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    Text {
+                        text: "Новый сеанс";
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-md;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        changed has-hover => { root.show-tip = self.has-hover; }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-default; }
+
+        // Centered empty state & access code block
+        VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            spacing: Theme.space-3;
+            padding: Theme.space-5;
+
+            Text {
+                text: "Код для подключения к вашему компьютеру";
+                color: Theme.text-primary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-lg;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: Theme.space-2;
+
+                Text {
+                    text: !root.is-online
+                        ? "Нет соединения"
+                        : (root.demo-mode
+                            ? (root.access-code != "" ? root.access-code : "123-456-789")
+                            : "Недоступно в этой версии");
+                    color: (root.is-online && root.demo-mode) ? Theme.text-primary : Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: (root.is-online && root.demo-mode) ? Theme.font-2xl : Theme.font-base;
+                    font-weight: (root.is-online && root.demo-mode) ? 700 : 500;
+                    vertical-alignment: center;
+                }
+
+                if root.is-online && root.demo-mode: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: Theme.radius-sm;
+                        background: cp-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                        Image {
+                            width: 16px;
+                            height: 16px;
+                            x: 6px;
+                            y: 6px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/copy-dark.png") : @image-url("../assets/ui/copy-light.png");
+                            image-fit: contain;
+                        }
+                        cp-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.copy-code(root.access-code != "" ? root.access-code : "123-456-789"); }
+                        }
+                    }
+                }
+
+                VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 28px;
+                        height: 28px;
+                        border-radius: Theme.radius-sm;
+                        background: gr-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                        Image {
+                            width: 18px;
+                            height: 18px;
+                            x: 5px;
+                            y: 5px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/settings-gear-dark.png") : @image-url("../assets/ui/settings-gear-light.png");
+                            image-fit: contain;
+                        }
+                        gr-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.open-ra-settings(); }
+                        }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    width: 260px;
+                    height: 180px;
+                    source: Theme.dark-mode
+                        ? @image-url("../assets/ra-empty-dark.png")
+                        : @image-url("../assets/ra-empty-light.png");
+                    image-fit: contain;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                Text {
+                    text: "Здесь вы сможете подключаться к компьютерам пользователей по коду.";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                }
+                Image {
+                    width: 16px;
+                    height: 16px;
+                    source: Theme.dark-mode ? @image-url("../assets/ui/question-dark.png") : @image-url("../assets/ui/question-light.png");
+                    image-fit: contain;
+                }
+            }
+
+            Text {
+                text: "Пока у вас нет исходящих подключений.";
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    if root.show-tip: Rectangle {
+        x: parent.width - self.width - 16px;
+        y: Theme.header-height + 4px;
+        height: 26px;
+        width: tip-lbl.preferred-width + 18px;
+        border-radius: Theme.radius-sm;
+        background: Theme.bg-tooltip;
+        drop-shadow-blur: 8px;
+        drop-shadow-color: Theme.shadow-md;
+        tip-lbl := Text {
+            text: "Недоступно в этой версии";
+            color: Theme.text-tooltip;
+            font-size: Theme.font-xs;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

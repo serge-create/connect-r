@@ -1,0 +1,232 @@
+import { Theme } from "../theme.slint";
+import { Avatar } from "avatar.slint";
+
+component RailTooltip inherits Rectangle {
+    in property <string> label: "";
+    in property <bool> shown: false;
+    visible: root.shown && root.label != "";
+    height: 28px;
+    width: lbl.preferred-width + 20px;
+    border-radius: Theme.radius-sm;
+    background: Theme.bg-tooltip;
+    drop-shadow-blur: 10px;
+    drop-shadow-color: Theme.shadow-md;
+
+    lbl := Text {
+        text: root.label;
+        color: Theme.text-tooltip;
+        font-family: Theme.font-family;
+        font-size: Theme.font-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component RailButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> active: false;
+    in property <bool> disabled: false;
+    in property <int> badge-count: 0;
+    in property <string> tooltip-label: "";
+    callback clicked();
+    callback hovered(bool, length);
+
+    height: 44px;
+    background: root.active
+        ? Theme.rail-active-bg
+        : ((touch.has-hover && !root.disabled) ? Theme.rail-hover : Theme.transparent-color);
+    border-radius: Theme.radius-sm;
+
+    Image {
+        width: 22px;
+        height: 22px;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        source: root.icon;
+        image-fit: contain;
+        opacity: root.disabled ? 0.35 : (root.active ? 1.0 : (touch.has-hover ? 0.98 : 0.78));
+    }
+
+    if root.badge-count > 0: Rectangle {
+        x: parent.width - self.width - 2px;
+        y: 3px;
+        height: 16px;
+        width: max(16px, badge-txt.preferred-width + 8px);
+        border-radius: 8px;
+        background: Theme.accent-red;
+
+        badge-txt := Text {
+            text: root.badge-count > 99 ? "99+" : root.badge-count;
+            color: Theme.white;
+            font-family: Theme.font-family;
+            font-size: Theme.font-2xs;
+            font-weight: 700;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => {
+            if !root.disabled {
+                root.clicked();
+            }
+        }
+        changed has-hover => {
+            root.hovered(self.has-hover, root.y + root.height / 2);
+        }
+    }
+}
+
+export component NavRail inherits Rectangle {
+    in property <string> user-letter: "И";
+    in property <int> user-color-idx: 2;
+    in property <int> own-presence-kind: 7;
+    // 0 = home, 1 = lines, 2 = clients, 3 = tickets, 4 = colleagues, 5 = remote, 6 = settings
+    in property <int> active-section: 4;
+    in property <int> total-unread: 0;
+    in property <int> lines-unread: 0;
+    in property <int> clients-unread: 0;
+    in property <int> tickets-unread: 0;
+    in property <int> contacts-unread: 0;
+    in property <bool> show-tickets: true;
+    in-out property <string> forced-tooltip: "";
+    in-out property <length> forced-tooltip-y: 80px;
+
+    callback select-section(int);
+    callback profile-clicked();
+    callback settings-clicked();
+
+    property <string> hover-tip: "";
+    property <length> hover-y: 80px;
+
+    width: Theme.nav-rail-width;
+    background: Theme.rail-bg;
+
+    VerticalLayout {
+        padding-top: Theme.space-3;
+        padding-bottom: Theme.space-3;
+        padding-left: 6px;
+        padding-right: 6px;
+        spacing: 4px;
+
+        // Current user avatar + presence dot
+        Rectangle {
+            height: 44px;
+            Avatar {
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                size: 36px;
+                letter: root.user-letter;
+                color-idx: root.user-color-idx;
+                show-status: true;
+                presence-kind: root.own-presence-kind;
+                status-border: Theme.rail-bg;
+            }
+            av-touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.profile-clicked(); }
+                changed has-hover => {
+                    if self.has-hover {
+                        root.hover-tip = "Статус и профиль";
+                        root.hover-y = 26px;
+                    } else {
+                        root.hover-tip = "";
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 6px; }
+
+        // Top 5 tabs: Главная, Линии, Клиенты, Заявки, Коллеги
+        RailButton {
+            icon: Theme.dark-mode
+                ? (root.active-section == 0 ? @image-url("../assets/nav/home-active-dark.png") : @image-url("../assets/nav/home-dark.png"))
+                : (root.active-section == 0 ? @image-url("../assets/nav/home-active.png") : @image-url("../assets/nav/home.png"));
+            active: root.active-section == 0;
+            clicked => { root.select-section(0); }
+            hovered(h, cy) => { root.hover-tip = h ? "Главная (Ctrl+1)" : ""; root.hover-y = 70px; }
+        }
+
+        RailButton {
+            icon: Theme.dark-mode
+                ? (root.active-section == 1 ? @image-url("../assets/nav/lines-active-dark.png") : @image-url("../assets/nav/lines-dark.png"))
+                : (root.active-section == 1 ? @image-url("../assets/nav/lines-active.png") : @image-url("../assets/nav/lines.png"));
+            active: root.active-section == 1;
+            badge-count: root.lines-unread;
+            clicked => { root.select-section(1); }
+            hovered(h, cy) => { root.hover-tip = h ? "Линии" : ""; root.hover-y = 118px; }
+        }
+
+        RailButton {
+            icon: Theme.dark-mode
+                ? (root.active-section == 2 ? @image-url("../assets/nav/clients-active-dark.png") : @image-url("../assets/nav/clients-dark.png"))
+                : (root.active-section == 2 ? @image-url("../assets/nav/clients-active.png") : @image-url("../assets/nav/clients.png"));
+            active: root.active-section == 2;
+            badge-count: root.clients-unread;
+            clicked => { root.select-section(2); }
+            hovered(h, cy) => { root.hover-tip = h ? "Клиенты" : ""; root.hover-y = 166px; }
+        }
+
+        if root.show-tickets: RailButton {
+            icon: Theme.dark-mode
+                ? (root.active-section == 3 ? @image-url("../assets/nav/tickets-active-dark.png") : @image-url("../assets/nav/tickets-dark.png"))
+                : (root.active-section == 3 ? @image-url("../assets/nav/tickets-active.png") : @image-url("../assets/nav/tickets.png"));
+            active: root.active-section == 3;
+            badge-count: root.tickets-unread;
+            clicked => { root.select-section(3); }
+            hovered(h, cy) => { root.hover-tip = h ? "Заявки" : ""; root.hover-y = 214px; }
+        }
+
+        RailButton {
+            icon: Theme.dark-mode
+                ? (root.active-section == 4 ? @image-url("../assets/nav/contacts-active-dark.png") : @image-url("../assets/nav/contacts-dark.png"))
+                : (root.active-section == 4 ? @image-url("../assets/nav/contacts-active.png") : @image-url("../assets/nav/contacts.png"));
+            active: root.active-section == 4;
+            badge-count: root.contacts-unread;
+            clicked => { root.select-section(4); }
+            hovered(h, cy) => { root.hover-tip = h ? "Коллеги" : ""; root.hover-y = 262px; }
+        }
+
+        Rectangle { vertical-stretch: 1; }
+
+        // Bottom 3 icons: Удалённый доступ, Создать видеозвонок (disabled), Настройки
+        RailButton {
+            icon: Theme.dark-mode
+                ? (root.active-section == 5 ? @image-url("../assets/nav/remote-active-dark.png") : @image-url("../assets/nav/remote-dark.png"))
+                : (root.active-section == 5 ? @image-url("../assets/nav/remote-active.png") : @image-url("../assets/nav/remote.png"));
+            active: root.active-section == 5;
+            clicked => { root.select-section(5); }
+            hovered(h, cy) => { root.hover-tip = h ? "Удаленный доступ" : ""; root.hover-y = root.height - 134px; }
+        }
+
+        RailButton {
+            icon: Theme.dark-mode
+                ? @image-url("../assets/nav/meeting-dark.png")
+                : @image-url("../assets/nav/meeting.png");
+            active: false;
+            disabled: true;
+            hovered(h, cy) => { root.hover-tip = h ? "Создать видеозвонок — Недоступно в этой версии" : ""; root.hover-y = root.height - 86px; }
+        }
+
+        RailButton {
+            icon: Theme.dark-mode
+                ? (root.active-section == 6 ? @image-url("../assets/nav/settings-active-dark.png") : @image-url("../assets/nav/settings-dark.png"))
+                : (root.active-section == 6 ? @image-url("../assets/nav/settings-active.png") : @image-url("../assets/nav/settings.png"));
+            active: root.active-section == 6;
+            clicked => { root.settings-clicked(); }
+            hovered(h, cy) => { root.hover-tip = h ? "Настройки" : ""; root.hover-y = root.height - 38px; }
+        }
+    }
+
+    // Floating dark tooltip pill (renders to the right of the rail)
+    RailTooltip {
+        x: root.width + 6px;
+        y: (root.forced-tooltip != "" ? root.forced-tooltip-y : root.hover-y) - self.height / 2;
+        label: root.forced-tooltip != "" ? root.forced-tooltip : root.hover-tip;
+        shown: root.forced-tooltip != "" || root.hover-tip != "";
+        z: 99;
+    }
+}

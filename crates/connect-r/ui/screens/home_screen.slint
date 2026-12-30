@@ -1,0 +1,667 @@
+import { Theme } from "../theme.slint";
+import { TicketItemData } from "../types.slint";
+import { Avatar } from "../components/avatar.slint";
+
+component DeadlineClockIcon inherits Rectangle {
+    in property <color> stroke-color: Theme.text-secondary;
+    width: 15px;
+    height: 15px;
+    background: Theme.transparent-color;
+
+    Path {
+        width: 15px;
+        height: 15px;
+        viewbox-width: 16;
+        viewbox-height: 16;
+        stroke: root.stroke-color;
+        stroke-width: 1.3px;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        fill: Theme.transparent-color;
+        // Calendar top pins
+        MoveTo { x: 4.5; y: 1.5; }
+        LineTo { x: 4.5; y: 3.5; }
+        MoveTo { x: 10.5; y: 1.5; }
+        LineTo { x: 10.5; y: 3.5; }
+        // Calendar body (open bottom-right for clock)
+        MoveTo { x: 7.5; y: 13.5; }
+        LineTo { x: 2.5; y: 13.5; }
+        LineTo { x: 2.5; y: 3.5; }
+        LineTo { x: 12.5; y: 3.5; }
+        LineTo { x: 12.5; y: 7.5; }
+        // Header divider
+        MoveTo { x: 2.5; y: 6.5; }
+        LineTo { x: 12.5; y: 6.5; }
+        // Small clock hands at bottom-right
+        MoveTo { x: 11.5; y: 9.8; }
+        LineTo { x: 11.5; y: 11.5; }
+        LineTo { x: 12.8; y: 12.3; }
+    }
+
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        border-width: 1.2px;
+        border-color: root.stroke-color;
+        background: Theme.transparent-color;
+    }
+}
+
+component CaretDownIcon inherits Path {
+    in property <color> fill-color: Theme.text-secondary;
+    width: 8px;
+    height: 5px;
+    viewbox-width: 8;
+    viewbox-height: 5;
+    fill: root.fill-color;
+    stroke: Theme.transparent-color;
+    MoveTo { x: 0.5; y: 0.5; }
+    LineTo { x: 7.5; y: 0.5; }
+    LineTo { x: 4.0; y: 4.5; }
+    Close {}
+}
+
+export component HomeScreen inherits Rectangle {
+    in property <int> own-presence-kind: 7; // 0 offline, 1 connecting, 7 online, etc.
+    in property <[TicketItemData]> tickets;
+    in-out property <string> treatments-filter: "Все обращения";
+    in-out property <string> tickets-filter: "Все заявки";
+    in-out property <bool> status-menu-open: false;
+    in-out property <bool> treat-menu-open: false;
+    in-out property <bool> ticket-menu-open: false;
+
+    callback status-pill-clicked();
+    callback extended-status-clicked();
+    callback tickets-filter-selected(string);
+    callback open-ticket(string);
+
+    property <bool> is-online: root.own-presence-kind >= 2;
+    property <length> col-width: min(root.width - 40px, 820px);
+
+    background: Theme.bg-home-page;
+
+    Flickable {
+        width: 100%;
+        height: 100%;
+        content-width: self.width;
+        content-height: page-vl.preferred-height;
+
+        page-vl := VerticalLayout {
+            padding: Theme.space-5;
+            spacing: Theme.space-4;
+            alignment: start;
+
+            // Centered column capped at ~820px
+            HorizontalLayout {
+                alignment: center;
+
+                VerticalLayout {
+                    width: root.col-width;
+                    spacing: Theme.space-4;
+
+                    // Top status pills row (centered like original Home)
+                    HorizontalLayout {
+                        spacing: Theme.space-3;
+                        alignment: center;
+
+                        // Current status pill
+                        Rectangle {
+                            height: 36px;
+                            width: sp-row.preferred-width + 28px;
+                            border-radius: 18px;
+                            background: root.own-presence-kind == 7 ? Theme.status-pill-online
+                                : (root.own-presence-kind == 3 ? Theme.status-away
+                                : (root.own-presence-kind == 5 || root.own-presence-kind == 6 ? Theme.status-busy
+                                : Theme.bg-plate));
+
+                            sp-row := HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 7px;
+                                alignment: center;
+
+                                if root.own-presence-kind == 7: VerticalLayout {
+                                    alignment: center;
+                                    Path {
+                                        width: 12px;
+                                        height: 10px;
+                                        viewbox-width: 12;
+                                        viewbox-height: 10;
+                                        stroke: Theme.white;
+                                        stroke-width: 1.8px;
+                                        stroke-line-cap: round;
+                                        stroke-line-join: round;
+                                        fill: Theme.transparent-color;
+                                        MoveTo { x: 1.5; y: 5.2; }
+                                        LineTo { x: 4.6; y: 8.3; }
+                                        LineTo { x: 10.5; y: 1.7; }
+                                    }
+                                }
+
+                                Text {
+                                    text: root.own-presence-kind == 1 ? "••• Соединение"
+                                        : (root.own-presence-kind == 7 ? "Свободен"
+                                        : (root.own-presence-kind == 3 ? "Нет на месте"
+                                        : (root.own-presence-kind == 5 ? "Занят"
+                                        : (root.own-presence-kind == 6 ? "Не беспокоить"
+                                        : "Не в сети"))));
+                                    color: root.own-presence-kind >= 3 ? Theme.white : Theme.text-secondary;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-md;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+
+                                if root.is-online: VerticalLayout {
+                                    alignment: center;
+                                    CaretDownIcon { fill-color: Theme.white; }
+                                }
+                            }
+                            TouchArea {
+                                mouse-cursor: root.is-online ? pointer : default;
+                                clicked => {
+                                    if root.is-online {
+                                        root.status-pill-clicked();
+                                    }
+                                }
+                            }
+                        }
+
+                        // Extended status button
+                        Rectangle {
+                            height: 36px;
+                            width: es-row.preferred-width + 26px;
+                            border-radius: 18px;
+                            border-width: 1px;
+                            border-color: Theme.border-default;
+                            background: es-t.has-hover && root.is-online ? Theme.bg-hover : Theme.bg-home-card;
+                            opacity: root.is-online ? 1.0 : 0.45;
+
+                            es-row := HorizontalLayout {
+                                padding-left: 13px;
+                                padding-right: 13px;
+                                spacing: 7px;
+                                alignment: center;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        width: 15px;
+                                        height: 15px;
+                                        source: Theme.dark-mode
+                                            ? @image-url("../assets/ui/emoji-dark.png")
+                                            : @image-url("../assets/ui/emoji-light.png");
+                                        image-fit: contain;
+                                        opacity: 0.85;
+                                    }
+                                }
+                                Text {
+                                    text: "Расширенный статус";
+                                    color: Theme.text-primary;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-md;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            es-t := TouchArea {
+                                enabled: root.is-online;
+                                mouse-cursor: pointer;
+                                clicked => { root.extended-status-clicked(); }
+                            }
+                        }
+                    }
+
+                    // Card 1: Обращения
+                    Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.bg-home-card;
+                        border-width: 1px;
+                        border-color: Theme.border-default;
+                        min-height: 164px;
+                        clip: true;
+
+                        VerticalLayout {
+                            padding: Theme.space-4;
+                            spacing: Theme.space-3;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Rectangle {
+                                    height: 28px;
+                                    width: tf-row.preferred-width + 12px;
+                                    border-radius: Theme.radius-sm;
+                                    background: tf-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                                    tf-row := HorizontalLayout {
+                                        padding-left: 4px;
+                                        padding-right: 6px;
+                                        spacing: 8px;
+                                        alignment: start;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Image {
+                                                width: 16px;
+                                                height: 16px;
+                                                source: Theme.dark-mode
+                                                    ? @image-url("../assets/nav/clients-dark.png")
+                                                    : @image-url("../assets/nav/clients.png");
+                                                image-fit: contain;
+                                                opacity: 0.9;
+                                            }
+                                        }
+                                        Text {
+                                            text: root.treatments-filter;
+                                            color: Theme.text-primary;
+                                            font-family: Theme.font-family;
+                                            font-size: Theme.font-base;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            CaretDownIcon { fill-color: Theme.text-muted; }
+                                        }
+                                    }
+                                    tf-t := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.treat-menu-open = !root.treat-menu-open;
+                                            root.ticket-menu-open = false;
+                                        }
+                                    }
+                                }
+                            }
+
+                            VerticalLayout {
+                                vertical-stretch: 1;
+                                alignment: center;
+                                Text {
+                                    text: "Здесь вы будете видеть открытые обращения";
+                                    color: Theme.text-muted;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-md;
+                                    horizontal-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    // Card 2: Заявки (wrapping 2-column FlowPane matching original Home)
+                    Rectangle {
+                        border-radius: Theme.radius-md;
+                        background: Theme.bg-home-card;
+                        border-width: 1px;
+                        border-color: Theme.border-default;
+                        clip: true;
+
+                        VerticalLayout {
+                            padding: Theme.space-4;
+                            spacing: Theme.space-3;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+                                Rectangle {
+                                    height: 28px;
+                                    width: tkf-row.preferred-width + 12px;
+                                    border-radius: Theme.radius-sm;
+                                    background: tkf-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                                    tkf-row := HorizontalLayout {
+                                        padding-left: 4px;
+                                        padding-right: 6px;
+                                        spacing: 8px;
+                                        alignment: start;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            Image {
+                                                width: 16px;
+                                                height: 16px;
+                                                source: Theme.dark-mode
+                                                    ? @image-url("../assets/nav/tickets-dark.png")
+                                                    : @image-url("../assets/nav/tickets.png");
+                                                image-fit: contain;
+                                                opacity: 0.9;
+                                            }
+                                        }
+                                        Text {
+                                            text: root.tickets-filter;
+                                            color: Theme.text-primary;
+                                            font-family: Theme.font-family;
+                                            font-size: Theme.font-base;
+                                            font-weight: 600;
+                                            vertical-alignment: center;
+                                        }
+                                        VerticalLayout {
+                                            alignment: center;
+                                            CaretDownIcon { fill-color: Theme.text-muted; }
+                                        }
+                                    }
+                                    tkf-t := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => {
+                                            root.ticket-menu-open = !root.ticket-menu-open;
+                                            root.treat-menu-open = false;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "Всего: " + root.tickets.length;
+                                    color: Theme.text-muted;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-sm;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Empty tickets placeholder
+                            if root.tickets.length == 0: Rectangle {
+                                height: 96px;
+                                Text {
+                                    text: "Здесь вы будете видеть заявки";
+                                    color: Theme.text-muted;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-md;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            // Wrapping 2-column ticket cards grid (clipped strictly inside Card 2)
+                            if root.tickets.length > 0: tickets-grid := Rectangle {
+                                property <length> gap: 12px;
+                                property <int> cols: self.width >= 720px ? 2 : 1;
+                                property <length> card-w: (self.width - (self.cols - 1) * self.gap) / self.cols;
+                                property <length> card-h: 158px;
+                                property <int> rows: ceil(root.tickets.length / self.cols);
+
+                                width: 100%;
+                                height: max(self.card-h, self.rows * (self.card-h + self.gap) - self.gap);
+                                clip: true;
+                                background: Theme.transparent-color;
+
+                                for tk[idx] in root.tickets: Rectangle {
+                                    x: mod(idx, tickets-grid.cols) * (tickets-grid.card-w + tickets-grid.gap);
+                                    y: floor(idx / tickets-grid.cols) * (tickets-grid.card-h + tickets-grid.gap);
+                                    width: tickets-grid.card-w;
+                                    height: tickets-grid.card-h;
+                                    border-radius: Theme.radius-md;
+                                    background: Theme.bg-window;
+                                    border-width: 1px;
+                                    border-color: tk-t.has-hover ? Theme.border-hover : Theme.border-default;
+                                    clip: true;
+
+                                    VerticalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        padding-top: 11px;
+                                        padding-bottom: 11px;
+                                        spacing: 9px;
+
+                                        // Row 1: Priority bars + "№ 86  Внесение данных" + date right
+                                        HorizontalLayout {
+                                            height: 20px;
+                                            spacing: 6px;
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    width: 14px;
+                                                    height: 14px;
+                                                    source: tk.priority-kind == 2
+                                                        ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-high-dark.png") : @image-url("../assets/ui/t-prio-high-light.png"))
+                                                        : (tk.priority-kind == 0
+                                                            ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-low-dark.png") : @image-url("../assets/ui/t-prio-low-light.png"))
+                                                            : (Theme.dark-mode ? @image-url("../assets/ui/t-prio-std-dark.png") : @image-url("../assets/ui/t-prio-std-light.png")));
+                                                    image-fit: contain;
+                                                }
+                                            }
+
+                                            Text {
+                                                text: tk.number;
+                                                color: Theme.text-primary;
+                                                font-family: Theme.font-family;
+                                                font-size: Theme.font-md;
+                                                font-weight: 500;
+                                                vertical-alignment: center;
+                                            }
+
+                                            Text {
+                                                horizontal-stretch: 1;
+                                                text: tk.kind-label;
+                                                color: Theme.text-secondary;
+                                                font-family: Theme.font-family;
+                                                font-size: Theme.font-md;
+                                                overflow: elide;
+                                                vertical-alignment: center;
+                                            }
+
+                                            Text {
+                                                text: tk.created-label;
+                                                color: Theme.text-secondary;
+                                                font-family: Theme.font-family;
+                                                font-size: Theme.font-sm;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        // Row 2: 36px Avatar + Client name & Company
+                                        HorizontalLayout {
+                                            height: 36px;
+                                            spacing: 10px;
+
+                                            Avatar {
+                                                size: 36px;
+                                                letter: tk.client-letter;
+                                                color-idx: tk.client-color-idx;
+                                            }
+
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                spacing: 1px;
+                                                Text {
+                                                    text: tk.client-name != "" ? tk.client-name : tk.client-company;
+                                                    color: Theme.text-primary;
+                                                    font-family: Theme.font-family;
+                                                    font-size: Theme.font-md;
+                                                    font-weight: 600;
+                                                    overflow: elide;
+                                                }
+                                                if tk.client-company != "": Text {
+                                                    text: tk.client-company;
+                                                    color: Theme.text-secondary;
+                                                    font-family: Theme.font-family;
+                                                    font-size: Theme.font-sm;
+                                                    overflow: elide;
+                                                }
+                                            }
+                                        }
+
+                                        // Row 3: Compact summary pill hugging content width
+                                        HorizontalLayout {
+                                            height: 32px;
+                                            alignment: start;
+
+                                            Rectangle {
+                                                horizontal-stretch: 0;
+                                                max-width: tickets-grid.card-w - 28px;
+                                                preferred-width: min(tickets-grid.card-w - 28px, sum-lbl.preferred-width + 20px);
+                                                height: 32px;
+                                                border-radius: Theme.radius-xs;
+                                                background: Theme.bg-ticket-summary;
+
+                                                HorizontalLayout {
+                                                    padding-left: 10px;
+                                                    padding-right: 10px;
+                                                    sum-lbl := Text {
+                                                        text: tk.title;
+                                                        color: Theme.text-primary;
+                                                        font-family: Theme.font-family;
+                                                        font-size: Theme.font-md;
+                                                        overflow: elide;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+                                        }
+
+                                        // Row 4: Deadline (with calendar-clock icon) + Status badge + Portal & Executor avatars on ONE line
+                                        HorizontalLayout {
+                                            height: 28px;
+                                            spacing: 8px;
+
+                                            HorizontalLayout {
+                                                horizontal-stretch: 1;
+                                                spacing: 6px;
+                                                alignment: start;
+
+                                                if tk.deadline-label != "" || tk.updated-label != "": VerticalLayout {
+                                                    alignment: center;
+                                                    DeadlineClockIcon {
+                                                        stroke-color: tk.deadline-overdue ? Theme.text-danger : Theme.text-secondary;
+                                                    }
+                                                }
+
+                                                Text {
+                                                    text: tk.deadline-label != "" ? tk.deadline-label : tk.updated-label;
+                                                    color: tk.deadline-overdue ? Theme.text-danger : Theme.text-secondary;
+                                                    font-family: Theme.font-family;
+                                                    font-size: Theme.font-sm;
+                                                    overflow: elide;
+                                                    vertical-alignment: center;
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    height: 26px;
+                                                    width: sb.preferred-width + 18px;
+                                                    border-radius: Theme.radius-xs;
+                                                    border-width: 1px;
+                                                    border-color: Theme.ticket-status-color(tk.status-color-kind);
+                                                    background: Theme.transparent-color;
+                                                    sb := Text {
+                                                        text: tk.status-label;
+                                                        color: Theme.ticket-status-color(tk.status-color-kind);
+                                                        font-family: Theme.font-family;
+                                                        font-size: Theme.font-sm;
+                                                        font-weight: 500;
+                                                        horizontal-alignment: center;
+                                                        vertical-alignment: center;
+                                                    }
+                                                }
+                                            }
+
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Rectangle {
+                                                    width: 40px;
+                                                    height: 24px;
+                                                    background: Theme.transparent-color;
+                                                    Image {
+                                                        x: 0px;
+                                                        y: 2px;
+                                                        width: 20px;
+                                                        height: 20px;
+                                                        source: @image-url("../assets/ui/portal-1c.png");
+                                                        image-fit: contain;
+                                                    }
+                                                    Rectangle {
+                                                        x: 16px;
+                                                        y: 0px;
+                                                        width: 24px;
+                                                        height: 24px;
+                                                        border-radius: 12px;
+                                                        background: Theme.bg-window;
+                                                        Avatar {
+                                                            x: 1px;
+                                                            y: 1px;
+                                                            size: 22px;
+                                                            letter: tk.executor-letter;
+                                                            color-idx: tk.executor-color-idx;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    tk-t := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.open-ticket(tk.id); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Dropdown: Обращения filter
+    if root.treat-menu-open: Rectangle {
+        z: 60;
+        background: Theme.transparent-color;
+        TouchArea { clicked => { root.treat-menu-open = false; } }
+        Rectangle {
+            x: max(16px, (parent.width - root.col-width) / 2 + 16px);
+            y: 112px;
+            width: 210px;
+            height: treat-vl.preferred-height;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-popup;
+            border-width: 1px;
+            border-color: Theme.border-default;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: Theme.shadow-md;
+            treat-vl := VerticalLayout {
+                padding: 4px;
+                for opt in ["Все обращения", "Мои обращения", "Обращения в работе"]: Rectangle {
+                    height: 34px;
+                    border-radius: Theme.radius-sm;
+                    background: ot.has-hover ? Theme.bg-popup-hover : Theme.transparent-color;
+                    Text { x: 10px; text: opt; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
+                    ot := TouchArea { mouse-cursor: pointer; clicked => { root.treatments-filter = opt; root.treat-menu-open = false; } }
+                }
+            }
+        }
+    }
+
+    // Dropdown: Заявки filter
+    if root.ticket-menu-open: Rectangle {
+        z: 60;
+        background: Theme.transparent-color;
+        TouchArea { clicked => { root.ticket-menu-open = false; } }
+        Rectangle {
+            x: max(16px, (parent.width - root.col-width) / 2 + 16px);
+            y: 292px;
+            width: 204px;
+            height: ticket-vl.preferred-height;
+            border-radius: Theme.radius-md;
+            background: Theme.bg-popup;
+            border-width: 1px;
+            border-color: Theme.border-default;
+            drop-shadow-blur: 12px;
+            drop-shadow-color: Theme.shadow-md;
+            ticket-vl := VerticalLayout {
+                padding: 4px;
+                for opt in ["Все заявки", "Мои заявки", "Заявки в работе"]: Rectangle {
+                    height: 34px;
+                    border-radius: Theme.radius-sm;
+                    background: ot2.has-hover ? Theme.bg-popup-hover : Theme.transparent-color;
+                    Text { x: 10px; text: opt; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
+                    ot2 := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.tickets-filter = opt;
+                            root.ticket-menu-open = false;
+                            root.tickets-filter-selected(opt);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

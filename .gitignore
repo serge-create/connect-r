@@ -1,0 +1,42 @@
+# Build artifacts
+.cargo-target/
+.cargo-target-*/
+**/target/
+**/dist/
+**/build/
+*.pdb
+*.exe
+*.dll
+*.lib
+*.obj
+
+# Local runtime data, logs, and secrets
+data/
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.settings
+*.log
+*.err
+logs/
+.env
+.env.*
+*.token
+*token*.json
+*token*.txt
+*_token*
+*.secret
+*secret*.json
+*secret*.txt
+*secret*.env
+*_secret*
+
+# IDE and temporary files
+.vs/
+.idea/
+*.tmp
+Thumbs.db
+scratch/
+__pycache__/
+*.pyc

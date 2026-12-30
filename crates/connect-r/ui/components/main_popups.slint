@@ -1,0 +1,318 @@
+import { Theme } from "../theme.slint";
+
+component CaretRightIcon inherits Path {
+    in property <color> fill-color: Theme.text-muted;
+    width: 6px;
+    height: 10px;
+    viewbox-width: 6;
+    viewbox-height: 10;
+    fill: root.fill-color;
+    stroke: Theme.transparent-color;
+    MoveTo { x: 0.5; y: 1.0; }
+    LineTo { x: 5.5; y: 5.0; }
+    LineTo { x: 0.5; y: 9.0; }
+    Close {}
+}
+
+export component CtxMenuItem inherits Rectangle {
+    in property <string> label;
+    in property <string> shortcut: "";
+    in property <bool> use-icon: false;
+    in property <image> icon;
+    in property <bool> danger: false;
+    in property <bool> disabled: false;
+    callback clicked();
+
+    height: 34px;
+    border-radius: Theme.radius-xs;
+    background: (!root.disabled && t.has-hover) ? Theme.bg-popup-hover : Theme.transparent-color;
+    opacity: root.disabled ? 0.45 : 1.0;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 10px;
+
+        if root.use-icon: VerticalLayout {
+            alignment: center;
+            Image {
+                width: 16px;
+                height: 16px;
+                source: root.icon;
+                image-fit: contain;
+            }
+        }
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.danger ? Theme.text-danger : Theme.text-primary;
+            font-family: Theme.font-family;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+        }
+
+        if root.shortcut != "": Text {
+            text: root.shortcut;
+            color: Theme.text-muted;
+            font-family: Theme.font-family;
+            font-size: Theme.font-xs;
+            vertical-alignment: center;
+        }
+    }
+
+    t := TouchArea {
+        enabled: !root.disabled;
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component PlusMenuPopup inherits Rectangle {
+    in property <length> plus-menu-x: 0px;
+    in property <length> plus-menu-y: 0px;
+    in-out property <bool> plus-menu-open: false;
+    in-out property <bool> create-group-open: false;
+
+    background: Theme.transparent-color;
+    TouchArea { clicked => { root.plus-menu-open = false; } }
+    Rectangle {
+        x: root.plus-menu-x - 196px;
+        y: root.plus-menu-y;
+        width: 268px;
+        height: plus-vl.preferred-height;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-popup;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: Theme.shadow-md;
+        plus-vl := VerticalLayout {
+            padding: 4px;
+            CtxMenuItem {
+                label: "Создать группу";
+                use-icon: true;
+                icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-group-create-dark.png") : @image-url("../assets/ui/ctx-group-create-light.png");
+                clicked => {
+                    root.plus-menu-open = false;
+                    root.create-group-open = true;
+                }
+            }
+            CtxMenuItem {
+                label: "Создать видеозвонок";
+                shortcut: "Недоступно";
+                use-icon: true;
+                icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-meeting-dark.png") : @image-url("../assets/ui/ctx-meeting-light.png");
+                disabled: true;
+            }
+        }
+    }
+}
+
+export component HeaderMenuPopup inherits Rectangle {
+    in property <bool> chat-is-group: false;
+    in property <length> header-menu-x: 0px;
+    in property <length> header-menu-y: 0px;
+    in-out property <bool> header-menu-open: false;
+    in-out property <bool> side-panel-open: false;
+    in-out property <int> side-panel-view: 0;
+    in-out property <bool> chat-search-open: false;
+    in-out property <bool> create-group-open: false;
+
+    callback attach-clicked();
+
+    background: Theme.transparent-color;
+    TouchArea { clicked => { root.header-menu-open = false; } }
+    Rectangle {
+        x: root.header-menu-x;
+        y: root.header-menu-y;
+        width: 236px;
+        height: hdr-vl.preferred-height;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-popup;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: Theme.shadow-md;
+        hdr-vl := VerticalLayout {
+            padding: 4px;
+            CtxMenuItem { label: "Позвонить"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-call-dark.png") : @image-url("../assets/ui/ctx-call-light.png"); disabled: true; }
+            if !root.chat-is-group: CtxMenuItem { label: "Подключиться удаленно"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-rda-dark.png") : @image-url("../assets/ui/ctx-rda-light.png"); disabled: true; }
+            CtxMenuItem { label: "Отправить файл"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-send-file-dark.png") : @image-url("../assets/ui/ctx-send-file-light.png"); clicked => { root.header-menu-open = false; root.attach-clicked(); } }
+            Rectangle { height: 1px; background: Theme.border-subtle; }
+            if !root.chat-is-group: CtxMenuItem { label: "Создать группу"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-group-create-dark.png") : @image-url("../assets/ui/ctx-group-create-light.png"); clicked => { root.header-menu-open = false; root.create-group-open = true; } }
+            if root.chat-is-group: CtxMenuItem { label: "Выйти из группы"; danger: true; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-group-exit-dark.png") : @image-url("../assets/ui/ctx-group-exit-light.png"); clicked => { root.header-menu-open = false; } }
+            CtxMenuItem { label: "Поиск в чате"; shortcut: "Ctrl+F"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-search-dark.png") : @image-url("../assets/ui/ctx-search-light.png"); clicked => { root.header-menu-open = false; root.side-panel-open = false; root.chat-search-open = true; } }
+            CtxMenuItem { label: "Информация"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-info-dark.png") : @image-url("../assets/ui/ctx-info-light.png"); clicked => { root.header-menu-open = false; root.chat-search-open = false; root.side-panel-view = 0; root.side-panel-open = true; } }
+        }
+    }
+}
+
+export component ChatCtxMenuPopup inherits Rectangle {
+    in property <string> chat-ctx-key: "";
+    in property <bool> chat-ctx-is-group: false;
+    in property <length> chat-ctx-x: 0px;
+    in property <length> chat-ctx-y: 0px;
+    in-out property <bool> chat-ctx-open: false;
+    in-out property <bool> side-panel-open: false;
+    in-out property <int> side-panel-view: 0;
+    in-out property <bool> chat-search-open: false;
+    in-out property <bool> create-group-open: false;
+
+    callback chat-selected(string);
+    callback attach-clicked();
+
+    background: Theme.transparent-color;
+    TouchArea { clicked => { root.chat-ctx-open = false; } }
+    Rectangle {
+        x: root.chat-ctx-x;
+        y: root.chat-ctx-y;
+        width: 236px;
+        height: chat-ctx-vl.preferred-height;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-popup;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 14px;
+        drop-shadow-color: Theme.shadow-md;
+        chat-ctx-vl := VerticalLayout {
+            padding: 4px;
+            CtxMenuItem { label: "Позвонить"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-call-dark.png") : @image-url("../assets/ui/ctx-call-light.png"); disabled: true; }
+            if !root.chat-ctx-is-group: CtxMenuItem { label: "Подключиться удаленно"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-rda-dark.png") : @image-url("../assets/ui/ctx-rda-light.png"); disabled: true; }
+            CtxMenuItem { label: "Отправить файл"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-send-file-dark.png") : @image-url("../assets/ui/ctx-send-file-light.png"); clicked => { root.chat-ctx-open = false; root.chat-selected(root.chat-ctx-key); root.attach-clicked(); } }
+            CtxMenuItem { label: "Закрепить чат"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-pin-chat-dark.png") : @image-url("../assets/ui/ctx-pin-chat-light.png"); clicked => { root.chat-ctx-open = false; } }
+            if !root.chat-ctx-is-group: CtxMenuItem { label: "Создать группу"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-group-create-dark.png") : @image-url("../assets/ui/ctx-group-create-light.png"); clicked => { root.chat-ctx-open = false; root.create-group-open = true; } }
+            if root.chat-ctx-is-group: CtxMenuItem { label: "Выйти из группы"; danger: true; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-group-exit-dark.png") : @image-url("../assets/ui/ctx-group-exit-light.png"); clicked => { root.chat-ctx-open = false; } }
+            Rectangle { height: 1px; background: Theme.border-subtle; }
+            CtxMenuItem { label: "Поиск в чате"; shortcut: "Ctrl+F"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-search-dark.png") : @image-url("../assets/ui/ctx-search-light.png"); clicked => { root.chat-ctx-open = false; root.chat-selected(root.chat-ctx-key); root.chat-search-open = true; } }
+            CtxMenuItem { label: "Информация"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-info-dark.png") : @image-url("../assets/ui/ctx-info-light.png"); clicked => { root.chat-ctx-open = false; root.chat-selected(root.chat-ctx-key); root.side-panel-view = 0; root.side-panel-open = true; } }
+        }
+    }
+}
+
+export component MessageCtxMenuPopup inherits Rectangle {
+    in property <string> ctx-msg-id: "";
+    in property <bool> ctx-is-outgoing: false;
+    in property <bool> ctx-is-deleted: false;
+    in property <bool> ctx-is-system: false;
+    in property <bool> ctx-is-pinned: false;
+    in property <bool> ctx-has-attachment: false;
+    in property <bool> show-tickets: true;
+    in property <length> ctx-x: 0px;
+    in property <length> ctx-y: 0px;
+    in-out property <bool> ctx-open: false;
+    in-out property <bool> forward-picker-open: false;
+    in-out property <int> active-section: 1;
+
+    callback react-message(string, string);
+    callback reply-message(string);
+    callback copy-message(string);
+    callback forward-message(string);
+    callback pin-message(string);
+    callback open-file(string);
+    callback save-file-as(string);
+    callback show-file-in-folder(string);
+    callback select-section(int);
+    callback create-ticket-from-message(string);
+    callback edit-message(string);
+    callback delete-message(string);
+    callback enter-selection-mode(string);
+
+    background: Theme.transparent-color;
+    TouchArea {
+        clicked => { root.ctx-open = false; }
+        pointer-event(ev) => {
+            if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right {
+                root.ctx-open = false;
+            }
+        }
+    }
+    Rectangle {
+        x: max(12px, min(root.width - self.width - 12px, root.ctx-x));
+        y: max(12px, min(root.height - self.height - 12px, root.ctx-y));
+        width: 264px;
+        height: msg-ctx-vl.preferred-height;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-popup;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: Theme.shadow-lg;
+
+        msg-ctx-vl := VerticalLayout {
+            padding: 4px;
+            spacing: 2px;
+
+            // Top reaction bar: 6 emojis + '▸'
+            if !root.ctx-is-deleted && !root.ctx-is-system: HorizontalLayout {
+                height: 36px;
+                padding-left: 6px;
+                padding-right: 6px;
+                spacing: 2px;
+                alignment: space-between;
+                for em in ["👍", "👎", "🤔", "🔥", "😁", "💯"]: Rectangle {
+                    width: 32px;
+                    height: 32px;
+                    border-radius: 16px;
+                    background: rt.has-hover ? Theme.bg-selected : Theme.transparent-color;
+                    Text { text: em; font-size: 18px; horizontal-alignment: center; vertical-alignment: center; }
+                    rt := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.react-message(root.ctx-msg-id, em); root.ctx-open = false; }
+                    }
+                }
+                Rectangle {
+                    width: 24px;
+                    height: 32px;
+                    CaretRightIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        fill-color: Theme.text-muted;
+                    }
+                }
+            }
+
+            if !root.ctx-is-deleted && !root.ctx-is-system: Rectangle { height: 1px; background: Theme.border-subtle; }
+
+            if !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: "Ответить"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-reply-dark.png") : @image-url("../assets/ui/ctx-reply-light.png"); clicked => { root.reply-message(root.ctx-msg-id); root.ctx-open = false; } }
+            if !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: "Переслать"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-fwd-dark.png") : @image-url("../assets/ui/ctx-fwd-light.png"); clicked => { root.forward-message(root.ctx-msg-id); root.forward-picker-open = true; root.ctx-open = false; } }
+            if !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: root.ctx-is-pinned ? "Открепить сообщение" : "Закрепить сообщение"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/pinned-dark.png") : @image-url("../assets/ui/pinned-light.png"); clicked => { root.pin-message(root.ctx-msg-id); root.ctx-open = false; } }
+            if !root.ctx-is-deleted && !root.ctx-is-system: Rectangle { height: 1px; background: Theme.border-subtle; }
+            CtxMenuItem { label: "Копировать"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-copy-dark.png") : @image-url("../assets/ui/ctx-copy-light.png"); clicked => { root.copy-message(root.ctx-msg-id); root.ctx-open = false; } }
+            if root.ctx-has-attachment && !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: "Открыть файл"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/file-dark.png") : @image-url("../assets/ui/file-light.png"); clicked => { root.open-file(root.ctx-msg-id); root.ctx-open = false; } }
+            if root.ctx-has-attachment && !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: "Сохранить как…"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-send-file-dark.png") : @image-url("../assets/ui/ctx-send-file-light.png"); clicked => { root.save-file-as(root.ctx-msg-id); root.ctx-open = false; } }
+            if root.ctx-has-attachment && !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: "Показать в папке"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-info-dark.png") : @image-url("../assets/ui/ctx-info-light.png"); clicked => { root.show-file-in-folder(root.ctx-msg-id); root.ctx-open = false; } }
+            if root.show-tickets && !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: "Создать заявку"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-ticket-dark.png") : @image-url("../assets/ui/ctx-ticket-light.png"); clicked => { root.create-ticket-from-message(root.ctx-msg-id); root.ctx-open = false; } }
+            if root.ctx-is-outgoing && !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: "Редактировать"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-edit-dark.png") : @image-url("../assets/ui/ctx-edit-light.png"); clicked => { root.edit-message(root.ctx-msg-id); root.ctx-open = false; } }
+            if root.ctx-is-outgoing && !root.ctx-is-deleted && !root.ctx-is-system: CtxMenuItem { label: "Удалить"; danger: true; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-del-dark.png") : @image-url("../assets/ui/ctx-del-light.png"); clicked => { root.delete-message(root.ctx-msg-id); root.ctx-open = false; } }
+            Rectangle { height: 1px; background: Theme.border-subtle; }
+            CtxMenuItem { label: "Выбрать"; use-icon: true; icon: Theme.dark-mode ? @image-url("../assets/ui/ctx-select-dark.png") : @image-url("../assets/ui/ctx-select-light.png"); clicked => { root.enter-selection-mode(root.ctx-msg-id); root.ctx-open = false; } }
+        }
+    }
+}
+
+export component ToastOverlay inherits Rectangle {
+    in property <string> toast-text: "";
+    in property <bool> toast-is-error: false;
+    in property <length> container-width: 0px;
+    in property <length> container-height: 0px;
+
+    x: (root.container-width - self.width) / 2;
+    y: root.container-height - self.height - 68px;
+    height: 36px;
+    width: min(root.container-width - 64px, toast-lbl.preferred-width + 32px);
+    border-radius: Theme.radius-pill;
+    background: root.toast-is-error ? Theme.bg-error : Theme.bg-tooltip;
+    drop-shadow-blur: 12px;
+    drop-shadow-color: Theme.shadow-md;
+    z: 100;
+
+    toast-lbl := Text {
+        text: root.toast-text;
+        color: root.toast-is-error ? Theme.text-primary : Theme.text-tooltip;
+        font-family: Theme.font-family;
+        font-size: Theme.font-sm;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}

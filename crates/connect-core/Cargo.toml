@@ -1,0 +1,40 @@
+[package]
+name = "connect-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core REST/XMPP protocol client, auth, and SQLite cache for Connect-R"
+
+[features]
+default = []
+test-utils = ["connect-sqlite3mc/test-utils"]
+
+[dependencies]
+connect-sqlite3mc = { path = "../connect-sqlite3mc" }
+thiserror.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+futures-util.workspace = true
+roxmltree.workspace = true
+base64.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+md-5.workspace = true
+tracing.workspace = true
+url.workspace = true
+bytes.workspace = true
+tempfile.workspace = true
+keyring.workspace = true
+
+[target.'cfg(target_os = "windows")'.dependencies]
+keyring = { workspace = true, features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { workspace = true, features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { workspace = true, features = ["sync-secret-service", "crypto-rust"] }

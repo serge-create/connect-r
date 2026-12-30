@@ -1,0 +1,53 @@
+import { Theme } from "../theme.slint";
+
+// Seamless chat doodle background.
+// At 100% DPI (scale_factor == 1.0) uses Slint's built-in repeat tiling directly.
+// At HiDPI (e.g. 125%/150%/200%) uses a single pre-smoothed bilinear tile matching
+// physical DPI pixels (drawn 1:1 with centered alignment like CSS `center center`),
+// avoiding software-renderer nearest-neighbor staircasing on thin 1px lines.
+export component ChatDoodleBg inherits Rectangle {
+    background: Theme.transparent-color;
+    clip: true;
+
+    property <length> tile-size: 920px;
+    property <length> cx: self.width / 2 - self.tile-size / 2;
+    property <length> cy: self.height / 2 - self.tile-size / 2;
+    property <length> start-x: self.cx - ceil(max(0px, self.cx) / self.tile-size) * self.tile-size;
+    property <length> start-y: self.cy - ceil(max(0px, self.cy) / self.tile-size) * self.tile-size;
+    property <int> cols: max(1, ceil((self.width - self.start-x) / self.tile-size));
+    property <int> rows: max(1, ceil((self.height - self.start-y) / self.tile-size));
+
+    if !Theme.has-chat-bg-tile: Image {
+        width: 100%;
+        height: 100%;
+        source: Theme.dark-mode
+            ? @image-url("../assets/bg-chat-dark.png")
+            : @image-url("../assets/bg-chat-light.png");
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+    }
+
+    if Theme.has-chat-bg-tile: Rectangle {
+        width: 100%;
+        height: 100%;
+        clip: true;
+        background: Theme.transparent-color;
+
+        for row in root.rows: Rectangle {
+            x: 0;
+            y: root.start-y + row * root.tile-size;
+            width: parent.width;
+            height: root.tile-size;
+            background: Theme.transparent-color;
+
+            for col in root.cols: Image {
+                x: root.start-x + col * root.tile-size;
+                y: 0;
+                width: root.tile-size;
+                height: root.tile-size;
+                source: Theme.chat-bg-tile;
+                image-fit: fill;
+            }
+        }
+    }
+}

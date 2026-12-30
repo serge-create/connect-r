@@ -1,0 +1,811 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ChatItemData, ClientLineData } from "../types.slint";
+import { Avatar } from "avatar.slint";
+import { EditableTextInput } from "editable_text_input.slint";
+
+component TabItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected: false;
+    callback clicked();
+    callback wheel-scrolled(length, length);
+
+    horizontal-stretch: 1;
+    min-width: lbl.preferred-width + 26px;
+    height: 36px;
+    background: Theme.transparent-color;
+
+    lbl := Text {
+        text: root.label;
+        color: root.selected ? Theme.text-primary : (touch.has-hover ? Theme.text-secondary : Theme.text-muted);
+        font-family: Theme.font-family;
+        font-size: Theme.font-md;
+        font-weight: root.selected ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+
+    Rectangle {
+        y: parent.height - 2px;
+        height: 2px;
+        background: root.selected ? Theme.accent-blue : Theme.transparent-color;
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+        scroll-event(ev) => {
+            if ev.delta-x != 0px || ev.delta-y != 0px {
+                root.wheel-scrolled(ev.delta-x, ev.delta-y);
+                return accept;
+            }
+            return reject;
+        }
+    }
+}
+
+component ChatRow inherits Rectangle {
+    in property <ChatItemData> item;
+    callback clicked();
+    callback right-clicked(string, bool, length, length);
+
+    height: root.item.section-header != "" ? Theme.chat-row-height + 24px : Theme.chat-row-height;
+    background: Theme.transparent-color;
+
+    VerticalLayout {
+        spacing: 0;
+
+        if root.item.section-header != "": Rectangle {
+            height: 24px;
+            background: Theme.bg-list;
+            Text {
+                x: Theme.space-3;
+                text: root.item.section-header;
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+        }
+
+        row-body := Rectangle {
+            height: Theme.chat-row-height;
+            background: root.item.is-selected
+                ? Theme.bg-selected
+                : (touch.has-hover ? Theme.bg-hover : Theme.transparent-color);
+
+            touch := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.clicked(); }
+                pointer-event(ev) => {
+                    if ev.kind == PointerEventKind.down && ev.button == PointerEventButton.right {
+                        root.right-clicked(
+                            root.item.chat-key,
+                            root.item.is-group,
+                            self.mouse-x + root.absolute-position.x,
+                            self.mouse-y + root.absolute-position.y
+                        );
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-3;
+                spacing: Theme.space-3;
+
+                VerticalLayout {
+                    alignment: center;
+                    Avatar {
+                        size: Theme.avatar-lg;
+                        letter: root.item.avatar-letter;
+                        color-idx: root.item.avatar-color-idx;
+                        has-image: root.item.has-avatar;
+                        img: root.item.avatar;
+                        show-status: root.item.show-presence;
+                        presence-kind: root.item.presence-kind;
+                        status-border: root.item.is-selected ? Theme.bg-selected : Theme.bg-list;
+                    }
+                }
+
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    alignment: center;
+                    spacing: 2px;
+
+                    // Row 1: group icon + Title + mobile icon
+                    HorizontalLayout {
+                        spacing: 5px;
+
+                        if root.item.is-group: VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 14px;
+                                height: 14px;
+                                source: Theme.dark-mode
+                                    ? @image-url("../assets/ui/group-dark.png")
+                                    : @image-url("../assets/ui/group-light.png");
+                                image-fit: contain;
+                            }
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.item.title;
+                            color: Theme.text-primary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-base;
+                            font-weight: 600;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        if root.item.is-mobile: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 10px;
+                                height: 14px;
+                                border-radius: 2px;
+                                border-width: 1.2px;
+                                border-color: Theme.text-muted;
+                                background: Theme.transparent-color;
+                                Rectangle {
+                                    x: 3px;
+                                    y: 2px;
+                                    width: 4px;
+                                    height: 1px;
+                                    border-radius: 0.5px;
+                                    background: Theme.text-muted;
+                                }
+                                Rectangle {
+                                    x: 4px;
+                                    y: 10.5px;
+                                    width: 2px;
+                                    height: 1.5px;
+                                    border-radius: 0.75px;
+                                    background: Theme.text-muted;
+                                }
+                            }
+                        }
+                    }
+
+                    // Row 2: Subtitle (role / "Портал" / "N участников")
+                    Text {
+                        text: root.item.subtitle;
+                        color: Theme.text-muted;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-sm;
+                        overflow: elide;
+                    }
+
+                    // Row 3: Prefix + preview + ticks / unread badge
+                    HorizontalLayout {
+                        spacing: 4px;
+
+                        if root.item.last-prefix != "": Text {
+                            text: root.item.last-prefix;
+                            color: root.item.last-prefix-own ? Theme.text-prefix-own : Theme.text-prefix-other;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                        }
+
+                        Text {
+                            horizontal-stretch: 1;
+                            text: root.item.last-preview;
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            overflow: elide;
+                            vertical-alignment: center;
+                        }
+
+                        if root.item.last-is-outgoing && root.item.unread-count == 0: VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 15px;
+                                height: 11px;
+                                source: root.item.last-is-read
+                                    ? (Theme.dark-mode ? @image-url("../assets/ui/tick-read-dark.png") : @image-url("../assets/ui/tick-read-light.png"))
+                                    : (Theme.dark-mode ? @image-url("../assets/ui/tick-sent-dark.png") : @image-url("../assets/ui/tick-sent-light.png"));
+                                image-fit: contain;
+                            }
+                        }
+
+                        if root.item.unread-count > 0: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 18px;
+                                width: max(18px, ub.preferred-width + 10px);
+                                border-radius: 9px;
+                                background: Theme.accent-blue;
+                                ub := Text {
+                                    text: root.item.unread-count > 99 ? "99+" : root.item.unread-count;
+                                    color: Theme.white;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ChatListPanel inherits Rectangle {
+    // mode: 1 = Линии, 2 = Клиенты, 4 = Контакты
+    in property <int> list-mode: 4;
+    in property <[ChatItemData]> chats;
+    in property <[ClientLineData]> client-lines;
+    in property <string> selected-client-line-name: "";
+    in-out property <string> search-text: "";
+    in property <int> active-tab: 0; // 0 Все, 1 Группы, 2 Коллеги, 3 Другие
+
+    callback search-changed(string);
+    callback tab-selected(int);
+    callback chat-selected(string);
+    callback chat-right-clicked(string, bool, length, length);
+    callback filter-clicked();
+    callback plus-clicked(length, length);
+    callback client-line-selected(string);
+
+    public function focus-search() {
+        search-input.focus-input();
+    }
+
+    property <bool> is-searching: root.search-text != "";
+    property <bool> lines-expanded: false;
+
+    changed list-mode => {
+        if root.list-mode != 2 {
+            root.lines-expanded = false;
+        }
+    }
+
+    background: Theme.bg-list;
+
+    // Right hairline border
+    Rectangle {
+        x: parent.width - 1px;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: Theme.border-default;
+    }
+
+    VerticalLayout {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        padding-top: Theme.space-2;
+        padding-bottom: 0;
+        spacing: 0;
+
+        // Top search bar row (~56px)
+        HorizontalLayout {
+            height: 48px;
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            spacing: Theme.space-2;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+
+                search-pill := Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-pill;
+                    background: Theme.bg-input;
+                    border-width: 1px;
+                    border-color: search-input.input-focused ? Theme.border-active : Theme.border-default;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-2;
+                    spacing: 6px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: 15px;
+                            height: 15px;
+                            source: Theme.dark-mode
+                                ? @image-url("../assets/ui/search-dark.png")
+                                : @image-url("../assets/ui/search-light.png");
+                            image-fit: contain;
+                            opacity: 0.75;
+                        }
+                    }
+
+                    search-input := EditableTextInput {
+                        horizontal-stretch: 1;
+                        text <=> root.search-text;
+                        font-size: Theme.font-md;
+                        edited => { root.search-changed(root.search-text); }
+                    }
+
+                    if root.search-text != "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: clr-touch.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                            Image {
+                                width: 10px;
+                                height: 10px;
+                                x: 6px;
+                                y: 6px;
+                                source: Theme.dark-mode
+                                    ? @image-url("../assets/ui/clear-dark.png")
+                                    : @image-url("../assets/ui/clear-light.png");
+                                image-fit: contain;
+                            }
+                            clr-touch := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.search-text = "";
+                                    root.search-changed("");
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.search-text == "": Text {
+                    x: 34px;
+                    width: parent.width - 44px;
+                    height: parent.height;
+                    text: root.list-mode == 1 ? "Поиск линий (Ctrl+L)"
+                        : (root.list-mode == 2 ? "Поиск пользователей (Ctrl+L)"
+                        : "Поиск контактов (Ctrl+L)");
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            }
+
+            // Filter button (hidden when expanding search in Contacts)
+            if !(root.list-mode == 4 && root.is-searching): VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: flt-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 18px;
+                        height: 18px;
+                        x: 8px;
+                        y: 8px;
+                        source: root.list-mode == 2
+                            ? @image-url("../assets/ui/clients-filter.png")
+                            : (Theme.dark-mode ? @image-url("../assets/ui/filters-dark.png") : @image-url("../assets/ui/filters-light.png"));
+                        image-fit: contain;
+                    }
+                    flt-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.filter-clicked(); }
+                    }
+                }
+            }
+
+            // Circular '+' button (only in Contacts when not searching)
+            if root.list-mode == 4 && !root.is-searching: VerticalLayout {
+                alignment: center;
+                plus-btn := Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: plus-t.has-hover ? Theme.plus-btn-hover : Theme.plus-btn-bg;
+                    Text {
+                        text: "+";
+                        color: Theme.plus-btn-fg;
+                        font-family: Theme.font-family;
+                        font-size: 22px;
+                        font-weight: 400;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    plus-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            root.plus-clicked(
+                                plus-btn.absolute-position.x,
+                                plus-btn.absolute-position.y + plus-btn.height + 4px
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Contacts tabs: Все | Группы (hidden while searching) | Коллеги | Другие
+        // Horizontally scrollable with smooth edge fade gradients when column is narrow
+        if root.list-mode == 4: tabs-host := Rectangle {
+            height: 36px;
+            clip: true;
+            background: Theme.transparent-color;
+
+            property <length> max-scroll: max(0px, tabs-row.preferred-width - tabs-flick.width);
+
+            function scroll-by(dx: length, dy: length) {
+                if tabs-host.max-scroll <= 0px {
+                    tabs-flick.content-x = 0px;
+                    return;
+                }
+                tabs-flick.content-x = clamp(
+                    tabs-flick.content-x + (dx != 0px ? dx : dy),
+                    -tabs-host.max-scroll,
+                    0px
+                );
+            }
+
+            changed width => {
+                if tabs-host.max-scroll <= 0px {
+                    tabs-flick.content-x = 0px;
+                } else {
+                    tabs-flick.content-x = clamp(tabs-flick.content-x, -tabs-host.max-scroll, 0px);
+                }
+            }
+
+            tabs-flick := Flickable {
+                width: 100%;
+                height: 36px;
+                content-width: max(self.width, tabs-row.preferred-width);
+                content-height: 36px;
+                interactive: tabs-row.preferred-width > self.width;
+
+                tabs-row := HorizontalLayout {
+                    width: max(tabs-flick.width, self.preferred-width);
+                    height: 36px;
+                    padding-left: Theme.space-2;
+                    padding-right: Theme.space-2;
+                    spacing: 0;
+
+                    TabItem {
+                        label: "Все";
+                        selected: root.active-tab == 0;
+                        clicked => {
+                            tabs-flick.content-x = 0px;
+                            root.tab-selected(0);
+                        }
+                        wheel-scrolled(dx, dy) => { tabs-host.scroll-by(dx, dy); }
+                    }
+                    if !root.is-searching: TabItem {
+                        label: "Группы";
+                        selected: root.active-tab == 1;
+                        clicked => { root.tab-selected(1); }
+                        wheel-scrolled(dx, dy) => { tabs-host.scroll-by(dx, dy); }
+                    }
+                    TabItem {
+                        label: "Коллеги";
+                        selected: root.active-tab == 2;
+                        clicked => { root.tab-selected(2); }
+                        wheel-scrolled(dx, dy) => { tabs-host.scroll-by(dx, dy); }
+                    }
+                    TabItem {
+                        label: "Другие";
+                        selected: root.active-tab == 3;
+                        clicked => {
+                            tabs-flick.content-x = -tabs-host.max-scroll;
+                            root.tab-selected(3);
+                        }
+                        wheel-scrolled(dx, dy) => { tabs-host.scroll-by(dx, dy); }
+                    }
+                }
+            }
+
+            // Smooth left fade gradient when scrolled right
+            if tabs-flick.content-x < -1px: Rectangle {
+                x: 0;
+                y: 0;
+                width: 32px;
+                height: parent.height;
+                background: @linear-gradient(90deg, Theme.bg-list 0%, Theme.bg-list.transparentize(1.0) 100%);
+            }
+
+            // Smooth right fade gradient when tabs overflow right
+            if tabs-host.max-scroll > 1px && (-tabs-flick.content-x) < (tabs-host.max-scroll - 1px): Rectangle {
+                x: parent.width - self.width;
+                y: 0;
+                width: 32px;
+                height: parent.height;
+                background: @linear-gradient(90deg, Theme.bg-list.transparentize(1.0) 0%, Theme.bg-list 100%);
+            }
+        }
+
+        // Clients line logo carousel
+        if root.list-mode == 2: VerticalLayout {
+            spacing: 0;
+            HorizontalLayout {
+                height: 52px;
+                padding-left: Theme.space-3;
+                padding-right: Theme.space-2;
+                spacing: Theme.space-2;
+
+                Flickable {
+                    horizontal-stretch: 1;
+                    height: 52px;
+                    content-width: lines-row.preferred-width;
+                    content-height: 52px;
+                    interactive: lines-row.preferred-width > self.width;
+
+                    lines-row := HorizontalLayout {
+                        height: 52px;
+                        spacing: Theme.space-2;
+                        alignment: start;
+
+                        for ln in root.client-lines: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 40px;
+                                height: 40px;
+                                border-radius: 20px;
+                                border-width: ln.active ? 2px : (ln-touch.has-hover ? 1px : 0px);
+                                border-color: ln.active ? Theme.accent-blue : Theme.border-active;
+                                background: Theme.transparent-color;
+
+                                Avatar {
+                                    x: 2px;
+                                    y: 2px;
+                                    size: 36px;
+                                    letter: ln.letter;
+                                    color-idx: ln.color-idx;
+                                    has-image: ln.has-avatar;
+                                    img: ln.avatar;
+                                }
+
+                                if ln.unread-count > 0: Rectangle {
+                                    x: parent.width - self.width;
+                                    y: 0px;
+                                    height: 16px;
+                                    width: max(16px, lub.preferred-width + 8px);
+                                    border-radius: 8px;
+                                    background: Theme.accent-blue;
+                                    border-width: 1px;
+                                    border-color: Theme.bg-list;
+                                    lub := Text {
+                                        text: ln.unread-count > 99 ? "99+" : ln.unread-count;
+                                        color: Theme.white;
+                                        font-family: Theme.font-family;
+                                        font-size: 10px;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                ln-touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => {
+                                        root.lines-expanded = false;
+                                        root.client-line-selected(ln.id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Expand/collapse full client lines list ('⌄')
+                if root.client-lines.length > 0: VerticalLayout {
+                    alignment: center;
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: root.lines-expanded
+                            ? Theme.bg-selected
+                            : (chev-touch.has-hover ? Theme.bg-hover : Theme.bg-panel);
+                        border-width: 1px;
+                        border-color: root.lines-expanded ? Theme.accent-blue : Theme.border-default;
+
+                        Image {
+                            width: 14px;
+                            height: 14px;
+                            x: 9px;
+                            y: 9px;
+                            source: Theme.dark-mode
+                                ? @image-url("../assets/ui/chevron-dark.png")
+                                : @image-url("../assets/ui/chevron-light.png");
+                            image-fit: contain;
+                            transform-rotation: root.lines-expanded ? 180deg : 0deg;
+                        }
+
+                        chev-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.lines-expanded = !root.lines-expanded; }
+                        }
+                    }
+                }
+            }
+
+            // Expandable dropdown of all client lines
+            if root.lines-expanded && root.client-lines.length > 0: Rectangle {
+                background: Theme.bg-popup;
+                height: min(260px, root.client-lines.length * 42px + 4px);
+
+                Rectangle {
+                    y: 0;
+                    height: 1px;
+                    background: Theme.border-default;
+                }
+
+                ListView {
+                    x: 0;
+                    y: 1px;
+                    width: parent.width;
+                    height: parent.height - 2px;
+                    content-width: self.width;
+
+                    for ln in root.client-lines: Rectangle {
+                        height: 42px;
+                        background: ln.active
+                            ? Theme.bg-selected
+                            : (dd-t.has-hover ? Theme.bg-hover : Theme.transparent-color);
+
+                        dd-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.lines-expanded = false;
+                                root.client-line-selected(ln.id);
+                            }
+                        }
+
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3;
+                            spacing: Theme.space-2;
+
+                            VerticalLayout {
+                                alignment: center;
+                                Avatar {
+                                    size: 28px;
+                                    letter: ln.letter;
+                                    color-idx: ln.color-idx;
+                                    has-image: ln.has-avatar;
+                                    img: ln.avatar;
+                                }
+                            }
+
+                            Text {
+                                horizontal-stretch: 1;
+                                text: ln.name;
+                                color: Theme.text-primary;
+                                font-family: Theme.font-family;
+                                font-size: Theme.font-sm;
+                                font-weight: ln.active ? 600 : 400;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+
+                            if ln.unread-count > 0: VerticalLayout {
+                                alignment: center;
+                                Rectangle {
+                                    height: 18px;
+                                    width: max(18px, dd-ub.preferred-width + 10px);
+                                    border-radius: 9px;
+                                    background: Theme.accent-blue;
+                                    dd-ub := Text {
+                                        text: ln.unread-count > 99 ? "99+" : ln.unread-count;
+                                        color: Theme.white;
+                                        font-family: Theme.font-family;
+                                        font-size: Theme.font-xs;
+                                        font-weight: 700;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    height: 1px;
+                    background: Theme.border-default;
+                }
+            }
+
+            if root.selected-client-line-name != "": Rectangle {
+                height: 28px;
+                background: Theme.bg-panel;
+                Text {
+                    x: Theme.space-3;
+                    width: parent.width - Theme.space-6;
+                    text: root.selected-client-line-name;
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-sm;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+        }
+
+        Rectangle {
+            height: 1px;
+            background: Theme.border-default;
+        }
+
+        // Empty state for Линии
+        if root.list-mode == 1 && root.chats.length == 0: Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-list-white;
+            VerticalLayout {
+                alignment: center;
+                padding: Theme.space-6;
+                spacing: Theme.space-2;
+                Text {
+                    text: "Линии не подключены";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-lg;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Подключите самостоятельно через поиск или обратитесь в обслуживающую компанию";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // Empty state for Contacts / Другие / Search
+        if root.list-mode != 1 && root.chats.length == 0: Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-list-white;
+            VerticalLayout {
+                alignment: center;
+                padding: Theme.space-6;
+                spacing: Theme.space-2;
+                Text {
+                    text: "Никого не найдено";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-lg;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: "Используйте поиск или обратитесь к ответственному за работу сервиса";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        // Virtualized chat list
+        if root.chats.length > 0: ListView {
+            vertical-stretch: 1;
+            content-width: self.width;
+            for item in root.chats: ChatRow {
+                item: item;
+                clicked => { root.chat-selected(item.chat-key); }
+                right-clicked(k, grp, px, py) => { root.chat-right-clicked(k, grp, px, py); }
+            }
+        }
+    }
+}

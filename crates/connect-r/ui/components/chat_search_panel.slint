@@ -1,0 +1,223 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { ChatSearchResultData } from "../types.slint";
+import { EditableTextInput } from "editable_text_input.slint";
+
+export component ChatSearchPanel inherits Rectangle {
+    in-out property <string> query: "";
+    in property <[ChatSearchResultData]> results;
+    in property <int> focus-seq: 0;
+    callback query-changed(string);
+    callback result-clicked(string);
+    callback closed();
+
+    changed focus-seq => { q-inp.focus-input(); }
+    init => { q-inp.focus-input(); }
+
+    width: 300px;
+    background: Theme.bg-side-panel;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 1px;
+        height: parent.height;
+        background: Theme.border-default;
+    }
+
+    VerticalLayout {
+        spacing: 0;
+
+        // Header
+        HorizontalLayout {
+            height: Theme.header-height;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-3;
+            alignment: space-between;
+
+            Text {
+                text: "Поиск в чате";
+                color: Theme.text-primary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-lg;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 15px;
+                    background: cl-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 12px;
+                        height: 12px;
+                        x: 9px;
+                        y: 9px;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/close-dark.png") : @image-url("../assets/ui/close-light.png");
+                        image-fit: contain;
+                    }
+                    cl-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.closed(); }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-default; }
+
+        // Search input pill
+        HorizontalLayout {
+            padding: Theme.space-3;
+            Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-pill;
+                background: Theme.bg-input;
+                border-width: 1px;
+                border-color: q-inp.input-focused ? Theme.border-active : Theme.border-default;
+
+                HorizontalLayout {
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-2;
+                    spacing: 6px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Image {
+                            width: 14px;
+                            height: 14px;
+                            source: Theme.dark-mode ? @image-url("../assets/ui/search-dark.png") : @image-url("../assets/ui/search-light.png");
+                            image-fit: contain;
+                            opacity: 0.75;
+                        }
+                    }
+
+                    q-inp := EditableTextInput {
+                        horizontal-stretch: 1;
+                        text <=> root.query;
+                        font-size: Theme.font-md;
+                        edited => { root.query-changed(root.query); }
+                    }
+
+                    if root.query != "": VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 22px;
+                            height: 22px;
+                            border-radius: 11px;
+                            background: cc-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                            Image {
+                                width: 10px;
+                                height: 10px;
+                                x: 6px;
+                                y: 6px;
+                                source: Theme.dark-mode ? @image-url("../assets/ui/clear-dark.png") : @image-url("../assets/ui/clear-light.png");
+                                image-fit: contain;
+                            }
+                            cc-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.query = "";
+                                    root.query-changed("");
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if root.query == "": Text {
+                    x: 34px;
+                    height: parent.height;
+                    text: "Поиск сообщений…";
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-md;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        // Section summary
+        if root.query != "": HorizontalLayout {
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-3;
+            padding-bottom: Theme.space-2;
+            alignment: space-between;
+            Text {
+                text: "Результаты поиска";
+                color: Theme.text-secondary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-xs;
+                font-weight: 600;
+            }
+            Text {
+                text: "Найдено " + root.results.length + (root.results.length == 1 ? " сообщение" : " сообщений");
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-xs;
+            }
+        }
+
+        if root.query != "" && root.results.length == 0: VerticalLayout {
+            vertical-stretch: 1;
+            alignment: center;
+            padding: Theme.space-5;
+            Text {
+                text: "Сообщения не найдены";
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-md;
+                horizontal-alignment: center;
+            }
+        }
+
+        if root.results.length > 0: ListView {
+            vertical-stretch: 1;
+            content-width: self.width;
+            for r in root.results: Rectangle {
+                height: 62px;
+                background: rt.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                VerticalLayout {
+                    padding-left: Theme.space-3;
+                    padding-right: Theme.space-3;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 2px;
+                    HorizontalLayout {
+                        alignment: space-between;
+                        Text {
+                            text: r.author-name;
+                            color: Theme.text-link;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-xs;
+                            font-weight: 600;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: r.time-label;
+                            color: Theme.text-muted;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-xs;
+                        }
+                    }
+                    Text {
+                        text: r.snippet;
+                        color: Theme.text-primary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-sm;
+                        overflow: elide;
+                    }
+                }
+                rt := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.result-clicked(r.message-id); }
+                }
+            }
+        }
+
+        if root.query == "": Rectangle { vertical-stretch: 1; }
+    }
+}

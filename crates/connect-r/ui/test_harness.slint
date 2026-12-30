@@ -1,0 +1,80 @@
+import { Theme } from "theme.slint";
+import { ChatItemData, MessageItemData } from "types.slint";
+import { MessageBubble } from "components/message_bubble.slint";
+import { ChatListPanel } from "components/chat_list.slint";
+import { Composer } from "components/composer.slint";
+
+export component TestBubbleWindow inherits Window {
+    preferred-width: 640px;
+    preferred-height: 280px;
+    background: Theme.bg-window;
+    default-font-family: Theme.font-family;
+
+    in property <MessageItemData> msg;
+    in property <bool> is-group: false;
+    in property <length> max-bubble-width: 480px;
+
+    VerticalLayout {
+        padding: 0;
+        spacing: 0;
+        MessageBubble {
+            msg: root.msg;
+            is-group: root.is-group;
+            max-bubble-width: root.max-bubble-width;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+export component TestFeedWindow inherits Window {
+    preferred-width: 640px;
+    preferred-height: 360px;
+    background: Theme.bg-window;
+    default-font-family: Theme.font-family;
+
+    in property <[MessageItemData]> messages;
+    in property <length> max-bubble-width: 480px;
+
+    VerticalLayout {
+        padding: 0;
+        spacing: 0;
+        for m in root.messages: MessageBubble {
+            msg: m;
+            max-bubble-width: root.max-bubble-width;
+        }
+        Rectangle { vertical-stretch: 1; }
+    }
+}
+
+export component TestChatListWindow inherits Window {
+    preferred-width: 320px;
+    preferred-height: 480px;
+    background: Theme.bg-list;
+    default-font-family: Theme.font-family;
+
+    in property <[ChatItemData]> chats;
+    in property <int> list-mode: 4;
+
+    ChatListPanel {
+        width: 100%;
+        height: 100%;
+        list-mode: root.list-mode;
+        chats: root.chats;
+    }
+}
+
+export component TestComposerWindow inherits Window {
+    preferred-width: 640px;
+    preferred-height: 96px;
+    background: Theme.bg-composer;
+    default-font-family: Theme.font-family;
+
+    in-out property <string> text: "";
+
+    VerticalLayout {
+        Rectangle { vertical-stretch: 1; }
+        Composer {
+            text <=> root.text;
+        }
+    }
+}

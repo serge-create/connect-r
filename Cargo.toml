@@ -1,0 +1,96 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/connect-sqlite3mc",
+    "crates/connect-core",
+    "crates/app-model",
+    "crates/connect-slint-ui",
+    "crates/connect-r",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+thiserror = "2.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.43", features = ["rt-multi-thread", "macros", "sync", "time", "fs", "net", "io-util"] }
+tokio-tungstenite = { version = "0.26", features = ["rustls-tls-native-roots"] }
+futures-util = "0.3"
+roxmltree = "0.20"
+base64 = "0.22"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "rustls-tls-native-roots", "multipart", "stream"] }
+rusqlite = { version = "0.33", features = ["bundled"] }
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1.11", features = ["v4"] }
+md-5 = "0.10"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2.5"
+bytes = "1"
+tempfile = "3.15"
+keyring = { version = "3.6", default-features = false }
+qrcode = { version = "0.14", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
+rodio = { version = "0.20", default-features = false, features = ["symphonia-aac", "symphonia-isomp4", "symphonia-mp3", "symphonia-vorbis", "symphonia-wav"] }
+rfd = "0.15"
+open = "5"
+arboard = "3.4"
+tray-icon = "0.19"
+tauri-winrt-notification = "0.7"
+
+# Fast dev/test builds: line tables for workspace crates, optimized deps without
+# debuginfo (especially i-slint-renderer-software & image), and optimized build scripts
+# (slint-build / i-slint-compiler). Inherited automatically by [profile.test].
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.build-override]
+opt-level = 2
+debug = false
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Compile the 365k-line sqlite3mc C amalgamation optimized without debuginfo.
+[profile.dev.package.connect-sqlite3mc]
+opt-level = 2
+debug = false
+
+# Generated 240k-line Slint code never needs debuginfo; stripping it slashes
+# libconnect_slint_ui.rlib and PDB sizes while keeping opt-level = 0 for fast .slint edits.
+[profile.dev.package.connect-slint-ui]
+debug = false
+
+# Fast multi-core release profile for active development & bugfixing (no LTO).
+# For final shipping builds with maximum size compression, use `--profile dist`.
+[profile.release]
+lto = false
+codegen-units = 16
+strip = true
+panic = "abort"
+opt-level = 3
+
+[profile.release.build-override]
+opt-level = 2
+debug = false
+
+# Final shipping profile (full fat LTO, single codegen unit — slower build, smallest exe).
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+
+# Fast profile for visual checks (screenshots before each UI commit).
+# Pixels are identical to release; no fat LTO, so incremental rebuild takes seconds.
+[profile.snap]
+inherits = "release"
+lto = false
+codegen-units = 256
+incremental = true
+opt-level = 2
+strip = false

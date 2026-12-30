@@ -1,0 +1,18 @@
+[package]
+name = "connect-sqlite3mc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Static C bridge to SQLite3MultipleCiphers for reading legacy 1C-Connect Desktop databases"
+
+[lib]
+test = false
+doctest = false
+
+[features]
+default = []
+test-utils = []
+
+[build-dependencies]
+cc = "1"
+sqlite3mc-src = "208"

@@ -1,0 +1,588 @@
+import { Theme } from "../theme.slint";
+import { HostCheckRow } from "../types.slint";
+
+export component CheckHostsDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <bool> checking: false;
+    in property <[HostCheckRow]> items;
+    in property <bool> has-log: false;
+    callback closed();
+    callback retry-clicked();
+    callback download-log-clicked();
+
+    visible: root.open;
+    background: Theme.bg-dialog-backdrop;
+    TouchArea { clicked => { root.closed(); } }
+
+    Rectangle {
+        width: min(520px, max(340px, parent.width - 32px));
+        height: min(parent.height - 40px, body.preferred-height);
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-dialog-body;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.shadow-lg;
+        TouchArea {}
+
+        body := VerticalLayout {
+            padding: Theme.space-5;
+            spacing: Theme.space-3;
+
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Диагностика подключения";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-lg;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: Theme.radius-sm;
+                    background: ch-cls-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 11px;
+                        height: 11px;
+                        x: 7.5px;
+                        y: 7.5px;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/close-dark.png") : @image-url("../assets/ui/close-light.png");
+                        image-fit: contain;
+                    }
+                    ch-cls-t := TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border-default; }
+
+            if root.items.length == 0: Text {
+                text: root.checking ? "Проверка доступности серверов…" : "Нет серверов для проверки.";
+                color: Theme.text-secondary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-md;
+                wrap: word-wrap;
+            }
+
+            if root.items.length > 0: Flickable {
+                preferred-height: min(340px, max(120px, hosts-vl.preferred-height));
+                max-height: 360px;
+                content-width: self.width;
+                content-height: hosts-vl.preferred-height;
+
+                hosts-vl := VerticalLayout {
+                    width: parent.width;
+                    spacing: Theme.space-2;
+
+                    for h in root.items: Rectangle {
+                        min-height: 44px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-card;
+                        border-width: 1px;
+                        border-color: Theme.border-subtle;
+
+                        HorizontalLayout {
+                            padding-left: Theme.space-3;
+                            padding-right: Theme.space-3;
+                            padding-top: 6px;
+                            padding-bottom: 6px;
+                            spacing: Theme.space-2;
+
+                            VerticalLayout {
+                                alignment: center;
+                                if h.status-code == 0: Rectangle {
+                                    width: 16px;
+                                    height: 16px;
+                                    border-radius: 8px;
+                                    border-width: 2px;
+                                    border-color: Theme.accent-blue;
+                                    Text {
+                                        text: "…";
+                                        color: Theme.accent-blue;
+                                        font-size: 10px;
+                                        horizontal-alignment: center;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                if h.status-code != 0: Image {
+                                    width: 16px;
+                                    height: 16px;
+                                    source: h.status-code == 1
+                                        ? (Theme.dark-mode ? @image-url("../assets/ui/host-ok-dark.png") : @image-url("../assets/ui/host-ok-light.png"))
+                                        : (Theme.dark-mode ? @image-url("../assets/ui/host-err-dark.png") : @image-url("../assets/ui/host-err-light.png"));
+                                    image-fit: contain;
+                                }
+                            }
+
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: h.host-port;
+                                    color: Theme.text-primary;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-md;
+                                    font-weight: 500;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: h.detail != ""
+                                        ? (h.label + " · " + h.protocol + " · " + h.detail)
+                                        : (h.label + " · " + h.protocol);
+                                    color: Theme.text-muted;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-xs;
+                                    overflow: elide;
+                                }
+                            }
+
+                            Text {
+                                text: h.status-text;
+                                color: h.status-code == 1
+                                    ? Theme.accent-green
+                                    : (h.status-code == 2 ? Theme.text-danger : Theme.text-muted);
+                                font-family: Theme.font-family;
+                                font-size: Theme.font-xs;
+                                font-weight: 600;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+            }
+
+            Rectangle { height: 1px; background: Theme.border-subtle; }
+
+            HorizontalLayout {
+                spacing: Theme.space-2;
+
+                Rectangle {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    border-radius: Theme.radius-sm;
+                    background: (!root.checking && root.has-log && dl-t.has-hover) ? Theme.bg-hover : Theme.transparent-color;
+                    opacity: (!root.checking && root.has-log) ? 1.0 : 0.45;
+                    HorizontalLayout {
+                        padding-left: 6px;
+                        padding-right: 6px;
+                        Text {
+                            horizontal-stretch: 1;
+                            text: "Скачать лог диагностики";
+                            color: Theme.text-link;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            font-weight: 500;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                    dl-t := TouchArea {
+                        enabled: !root.checking && root.has-log;
+                        mouse-cursor: self.enabled ? pointer : default;
+                        clicked => { root.download-log-clicked(); }
+                    }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    width: retry-lbl.preferred-width + 20px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    background: (!root.checking && rt-t.has-hover) ? Theme.bg-hover : Theme.transparent-color;
+                    opacity: root.checking ? 0.5 : 1.0;
+                    retry-lbl := Text {
+                        text: root.checking ? "Проверка…" : "Проверить снова";
+                        color: Theme.text-primary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    rt-t := TouchArea {
+                        enabled: !root.checking;
+                        mouse-cursor: self.enabled ? pointer : default;
+                        clicked => { root.retry-clicked(); }
+                    }
+                }
+
+                Rectangle {
+                    height: 34px;
+                    width: 88px;
+                    border-radius: Theme.radius-sm;
+                    background: cl-btn-t.has-hover ? Theme.accent-blue-hover : Theme.accent-blue;
+                    Text {
+                        text: "ЗАКРЫТЬ";
+                        color: Theme.white;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    cl-btn-t := TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+            }
+        }
+    }
+}
+
+export component QrCodeDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <bool> loading: false;
+    in property <bool> has-qr: false;
+    in property <image> qr-image;
+    in property <string> error-text: "";
+    in property <string> ttl-label: "";
+    in property <bool> is-download-mode: false;
+    callback closed();
+    callback refresh-clicked();
+    callback download-link-clicked();
+
+    visible: root.open;
+    background: Theme.bg-dialog-backdrop;
+    TouchArea { clicked => { root.closed(); } }
+
+    Rectangle {
+        width: min(390px, max(320px, parent.width - 32px));
+        height: body.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-dialog-body;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.shadow-lg;
+        TouchArea {}
+
+        body := VerticalLayout {
+            padding: Theme.space-5;
+            spacing: Theme.space-4;
+
+            HorizontalLayout {
+                spacing: Theme.space-2;
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.is-download-mode ? "Скачать приложение" : "QR-код для входа";
+                    color: Theme.text-primary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-lg;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                if !root.is-download-mode: Rectangle {
+                    height: 26px;
+                    width: qr-ref-lbl.preferred-width + 16px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    background: (!root.loading && qr-ref-t.has-hover) ? Theme.bg-hover : Theme.transparent-color;
+                    opacity: root.loading ? 0.5 : 1.0;
+                    qr-ref-lbl := Text {
+                        text: "Обновить";
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    qr-ref-t := TouchArea {
+                        enabled: !root.loading;
+                        mouse-cursor: self.enabled ? pointer : default;
+                        clicked => { root.refresh-clicked(); }
+                    }
+                }
+                Rectangle {
+                    width: 26px;
+                    height: 26px;
+                    border-radius: Theme.radius-sm;
+                    background: qr-cls-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 11px;
+                        height: 11px;
+                        x: 7.5px;
+                        y: 7.5px;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/close-dark.png") : @image-url("../assets/ui/close-light.png");
+                        image-fit: contain;
+                    }
+                    qr-cls-t := TouchArea { mouse-cursor: pointer; clicked => { root.closed(); } }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 224px;
+                    height: 224px;
+                    border-radius: Theme.radius-md;
+                    background: (!root.loading && root.has-qr && root.error-text == "") ? Theme.white : Theme.bg-card;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+
+                    if root.loading: VerticalLayout {
+                        alignment: center;
+                        spacing: Theme.space-2;
+                        Text {
+                            text: "Загрузка QR-кода…";
+                            color: Theme.text-secondary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                        }
+                    }
+
+                    if !root.loading && root.error-text != "": VerticalLayout {
+                        padding: Theme.space-4;
+                        alignment: center;
+                        spacing: Theme.space-3;
+                        Text {
+                            text: root.error-text;
+                            color: Theme.text-danger;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            wrap: word-wrap;
+                            horizontal-alignment: center;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                height: 32px;
+                                width: 110px;
+                                border-radius: Theme.radius-sm;
+                                background: qr-err-t.has-hover ? Theme.accent-blue-hover : Theme.accent-blue;
+                                Text {
+                                    text: "Повторить";
+                                    color: Theme.white;
+                                    font-family: Theme.font-family;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                qr-err-t := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.refresh-clicked(); }
+                                }
+                            }
+                        }
+                    }
+
+                    if !root.loading && root.error-text == "" && root.has-qr: Image {
+                        width: 204px;
+                        height: 204px;
+                        x: 10px;
+                        y: 10px;
+                        source: root.qr-image;
+                        image-fit: contain;
+                        image-rendering: pixelated;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                spacing: 6px;
+                Text {
+                    text: root.is-download-mode
+                        ? "Сканируйте QR-код или перейдите по ссылке, чтобы скачать мобильное приложение 1С-Коннект."
+                        : "В мобильном приложении выберите \"Вход по QR-коду\" и сканируйте этот QR-код.";
+                    color: Theme.text-secondary;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-sm;
+                    wrap: word-wrap;
+                    horizontal-alignment: center;
+                }
+                if !root.is-download-mode && root.ttl-label != "" && root.error-text == "": Text {
+                    text: root.ttl-label;
+                    color: Theme.text-muted;
+                    font-family: Theme.font-family;
+                    font-size: Theme.font-xs;
+                    horizontal-alignment: center;
+                }
+                if root.is-download-mode: HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 26px;
+                        width: dl-link-lbl.preferred-width + 16px;
+                        border-radius: Theme.radius-sm;
+                        background: dl-link-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                        dl-link-lbl := Text {
+                            text: "Открыть 1c-connect.com/download/";
+                            color: Theme.text-link;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-sm;
+                            font-weight: 500;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        dl-link-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.download-link-clicked(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component ConfirmActionDialog inherits Rectangle {
+    in property <bool> open: false;
+    in property <string> title: "";
+    in property <string> message: "";
+    in property <string> confirm-label: "ЗАВЕРШИТЬ";
+    in property <string> cancel-label: "ОТМЕНА";
+    callback confirmed();
+    callback cancelled();
+
+    visible: root.open;
+    background: Theme.bg-dialog-backdrop;
+    TouchArea { clicked => { root.cancelled(); } }
+
+    Rectangle {
+        width: min(420px, max(320px, parent.width - 32px));
+        height: body.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-dialog-body;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.shadow-lg;
+        TouchArea {}
+
+        body := VerticalLayout {
+            padding: Theme.space-5;
+            spacing: Theme.space-4;
+
+            Text {
+                text: root.title;
+                color: Theme.text-primary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-lg;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: root.message;
+                color: Theme.text-secondary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-md;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-2;
+                Rectangle {
+                    height: 36px;
+                    width: cancel-lbl.preferred-width + 24px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    background: ca-no-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    cancel-lbl := Text {
+                        text: root.cancel-label;
+                        color: Theme.text-secondary;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    ca-no-t := TouchArea { mouse-cursor: pointer; clicked => { root.cancelled(); } }
+                }
+                Rectangle {
+                    height: 36px;
+                    width: confirm-lbl.preferred-width + 24px;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.accent-red;
+                    confirm-lbl := Text {
+                        text: root.confirm-label;
+                        color: Theme.white;
+                        font-family: Theme.font-family;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.confirmed(); } }
+                }
+            }
+        }
+    }
+}
+
+export component LogoutConfirmDialog inherits Rectangle {
+    in property <bool> open: false;
+    callback confirmed();
+    callback cancelled();
+
+    visible: root.open;
+    background: Theme.bg-dialog-backdrop;
+    TouchArea { clicked => { root.cancelled(); } }
+
+    Rectangle {
+        width: 400px;
+        height: body.preferred-height;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        border-radius: Theme.radius-md;
+        background: Theme.bg-dialog-body;
+        border-width: 1px;
+        border-color: Theme.border-default;
+        drop-shadow-blur: 20px;
+        drop-shadow-color: Theme.shadow-lg;
+        TouchArea {}
+
+        body := VerticalLayout {
+            padding: Theme.space-5;
+            spacing: Theme.space-4;
+
+            Text {
+                text: "Выйти";
+                color: Theme.text-primary;
+                font-size: Theme.font-lg;
+                font-weight: 600;
+            }
+
+            Text {
+                text: "Вы действительно хотите выйти из аккаунта?";
+                color: Theme.text-secondary;
+                font-size: Theme.font-md;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                alignment: end;
+                spacing: Theme.space-2;
+                Rectangle {
+                    height: 36px;
+                    width: 84px;
+                    border-radius: Theme.radius-sm;
+                    border-width: 1px;
+                    border-color: Theme.border-default;
+                    Text { text: "НЕТ"; color: Theme.text-secondary; font-size: Theme.font-xs; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.cancelled(); } }
+                }
+                Rectangle {
+                    height: 36px;
+                    width: 84px;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.accent-red;
+                    Text { text: "ДА"; color: Theme.white; font-size: Theme.font-xs; font-weight: 600; horizontal-alignment: center; vertical-alignment: center; }
+                    TouchArea { mouse-cursor: pointer; clicked => { root.confirmed(); } }
+                }
+            }
+        }
+    }
+}

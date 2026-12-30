@@ -1,0 +1,1048 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+import { TicketFileData, TicketItemData, TicketMessageData, TicketOptionData } from "../types.slint";
+import { Avatar } from "../components/avatar.slint";
+import { EditableTextInput } from "../components/editable_text_input.slint";
+import { TicketColumnsDialog, TicketFilterDialog, TicketSortMenu } from "../components/ticket_dialogs.slint";
+import { TicketDetailModal } from "../components/ticket_detail_modal.slint";
+import { TicketCreateModal } from "../components/ticket_create_modal.slint";
+
+export component TicketsScreen inherits Rectangle {
+    in property <bool> overlay-only: false;
+    in property <int> search-focus-seq: 0;
+    in property <[TicketItemData]> tickets;
+    in property <[TicketOptionData]> ticket-statuses;
+    in property <[TicketOptionData]> ticket-kinds;
+    in property <[TicketOptionData]> ticket-types;
+    in property <[TicketOptionData]> ticket-channels;
+    in property <[TicketOptionData]> ticket-executors;
+    in property <string> active-number: "";
+    in property <string> active-created: "";
+    in-out property <string> active-title: "";
+    in-out property <string> active-status-id: "";
+    in-out property <string> active-status: "";
+    in property <int> active-status-kind: 0;
+    in-out property <string> active-priority-code: "STANDARD";
+    in-out property <string> active-priority: "";
+    in property <string> active-client: "";
+    in property <string> active-line: "";
+    in property <string> active-author: "";
+    in-out property <string> active-executor-id: "";
+    in-out property <string> active-executor: "";
+    in-out property <string> active-channel-id: "";
+    in-out property <string> active-channel: "";
+    in-out property <string> active-type-id: "";
+    in-out property <string> active-type: "";
+    in-out property <string> active-kind-id: "";
+    in-out property <string> active-kind: "";
+    in-out property <string> active-duration-hhmm: "00:00";
+    in-out property <string> active-deadline: "";
+    in-out property <string> active-description: "";
+    in-out property <string> active-result: "";
+    in property <bool> active-is-subscribed: false;
+    in property <string> active-subscription-label: "Не отслеживаю";
+    in property <[TicketFileData]> active-files;
+    in property <[TicketMessageData]> active-messages;
+    in property <int> upload-progress: -1;
+    in property <string> upload-label: "";
+
+    // Create ticket modal state
+    in property <[TicketOptionData]> create-lines;
+    in property <[TicketOptionData]> create-clients;
+    in property <[TicketOptionData]> create-kinds;
+    in property <[TicketOptionData]> create-types;
+    in-out property <bool> create-open: false;
+    in-out property <string> create-line-id: "";
+    in-out property <string> create-line-name: "";
+    in-out property <string> create-initiator-id: "";
+    in-out property <string> create-initiator-name: "";
+    in-out property <string> create-executor-id: "";
+    in-out property <string> create-executor-name: "";
+    in-out property <string> create-kind-id: "";
+    in-out property <string> create-kind-name: "";
+    in-out property <string> create-type-id: "";
+    in-out property <string> create-type-name: "";
+    in-out property <string> create-channel-id: "";
+    in-out property <string> create-channel-name: "1С-Коннект";
+    in-out property <string> create-status-id: "";
+    in-out property <string> create-status-name: "Новая";
+    in-out property <string> create-priority-code: "STANDARD";
+    in-out property <string> create-priority-label: "Стандартный";
+    in-out property <string> create-summary: "";
+    in-out property <string> create-description: "";
+    in-out property <string> create-result: "";
+    in-out property <string> create-duration-hhmm: "00:00";
+    in-out property <string> create-deadline: "";
+    in-out property <bool> create-submitting: false;
+    in-out property <string> create-validation-error: "";
+    in-out property <int> create-picker-kind: 0;
+
+    in-out property <string> search-text: "";
+    in-out property <bool> only-open: false;
+    in-out property <int> filter-status-preset: 0; // 0 Все, 1 Открытые, 2 Закрытые
+    in-out property <string> filter-priority: "";
+    in-out property <string> filter-channel-id: "";
+    in-out property <string> filter-kind-id: "";
+    in-out property <string> filter-type-id: "";
+    in-out property <bool> filter-sort-by-update: false;
+    in-out property <bool> columns-dialog-open: false;
+    in-out property <bool> filter-dialog-open: false;
+    in-out property <bool> sort-menu-open: false;
+    in-out property <string> sort-label: "По дате создания";
+    in property <bool> tickets-loading: false;
+    in-out property <bool> detail-open: false;
+    in-out property <int> detail-tab: 0; // 0 Описание, 1 Параметры, 2 Файлы
+    in-out property <string> reply-text: "";
+    in-out property <string> editing-msg-id: "";
+    in-out property <bool> confirm-del-msg-open: false;
+    in-out property <string> pending-del-msg-id: "";
+    in-out property <bool> shadow-menu-open: false;
+    in-out property <bool> confirm-shadow-open: false;
+    in-out property <bool> pending-shadow-sub: false;
+    in-out property <string> pending-shadow-type: "none";
+    in-out property <string> pending-shadow-label: "";
+    in-out property <bool> confirm-save-open: false;
+    in-out property <bool> pending-save-close: false;
+    in-out property <int> param-picker-kind: 0; // 0 closed, 1 status, 2 executor, 3 channel, 4 type, 5 kind, 6 priority
+
+    // Column visibility toggles (used in "Выбрать колонки" modal and table layout)
+    in-out property <bool> col-watch-visible: true;
+    in-out property <bool> col-kind-visible: true;
+    in-out property <bool> col-client-visible: true;
+    in-out property <bool> col-executor-visible: true;
+    in-out property <bool> col-deadline-visible: true;
+    in-out property <bool> col-updated-visible: true;
+
+    // Deterministic pixel-locked column widths shared by header and every row
+    property <bool> compact-table: root.width < 940px;
+    property <bool> show-updated-col: root.col-updated-visible && root.width >= 1060px;
+    property <length> table-pad-x: root.compact-table ? 10px : 16px;
+    property <length> table-inner-w: max(640px, root.width - root.table-pad-x * 2 - 12px);
+    property <length> w-num: root.compact-table ? 74px : 94px;
+    property <length> w-chat: root.compact-table ? 26px : 34px;
+    property <length> w-watch: root.col-watch-visible ? (root.compact-table ? 26px : 36px) : 0px;
+    property <length> w-status: root.compact-table ? 100px : 118px;
+    property <length> w-deadline: root.col-deadline-visible ? (root.compact-table ? 76px : 106px) : 0px;
+    property <length> w-updated: root.show-updated-col ? 94px : 0px;
+    property <length> w-fixed: root.w-num + root.w-chat + root.w-watch + root.w-status + root.w-deadline + root.w-updated;
+    property <length> w-flex: max(240px, root.table-inner-w - root.w-fixed);
+    property <int> wt-kind: root.col-kind-visible ? 18 : 0;
+    property <int> wt-client: root.col-client-visible ? 24 : 0;
+    property <int> wt-exec: root.col-executor-visible ? 24 : 0;
+    property <int> wt-sum: 34 + root.wt-kind + root.wt-client + root.wt-exec;
+    property <length> w-kind: root.col-kind-visible ? max(root.compact-table ? 66px : 112px, root.w-flex * root.wt-kind / root.wt-sum) : 0px;
+    property <length> w-client: root.col-client-visible ? max(root.compact-table ? 82px : 136px, root.w-flex * root.wt-client / root.wt-sum) : 0px;
+    property <length> w-exec: root.col-executor-visible ? max(root.compact-table ? 82px : 136px, root.w-flex * root.wt-exec / root.wt-sum) : 0px;
+    property <length> w-title: max(root.compact-table ? 104px : 140px, root.table-inner-w - root.w-fixed - root.w-kind - root.w-client - root.w-exec);
+
+    callback filter-changed(string, bool);
+    callback filter-applied(string, int, string, string, string, string, bool);
+    callback ticket-selected(string);
+    callback send-reply(string);
+    callback edit-message(string, string);
+    callback delete-message(string);
+    callback download-file(string, string);
+    callback attach-file();
+    callback delete-file(string);
+    callback save-edit(bool);
+    callback set-shadowing(bool, string);
+    callback open-client-chat();
+    callback create-ticket-clicked();
+    callback create-line-selected(string);
+    callback create-kind-selected(string);
+    callback create-search-clients(string, string);
+    callback create-submitted();
+
+    background: root.overlay-only ? Theme.transparent-color : Theme.bg-window;
+
+    if !root.overlay-only: VerticalLayout {
+        spacing: 0;
+
+        // Top search + filter + create button bar
+        HorizontalLayout {
+            height: Theme.header-height;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            spacing: Theme.space-2;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                Rectangle {
+                    height: 36px;
+                    border-radius: Theme.radius-pill;
+                    background: Theme.bg-panel;
+                    border-width: 1px;
+                    border-color: srch-ti.input-focused ? Theme.border-active : Theme.border-default;
+                    HorizontalLayout {
+                        padding-left: Theme.space-3;
+                        padding-right: Theme.space-3;
+                        spacing: 6px;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 14px;
+                                height: 14px;
+                                source: Theme.dark-mode ? @image-url("../assets/ui/search-dark.png") : @image-url("../assets/ui/search-light.png");
+                                image-fit: contain;
+                                opacity: 0.75;
+                            }
+                        }
+                        srch-ti := EditableTextInput {
+                            horizontal-stretch: 1;
+                            text <=> root.search-text;
+                            font-size: Theme.font-md;
+                            focus-seq: root.search-focus-seq;
+                            edited => {
+                                root.filter-applied(
+                                    root.search-text,
+                                    root.filter-status-preset,
+                                    root.filter-priority,
+                                    root.filter-channel-id,
+                                    root.filter-kind-id,
+                                    root.filter-type-id,
+                                    root.filter-sort-by-update
+                                );
+                            }
+                        }
+                    }
+                    if root.search-text == "": Text {
+                        x: 34px;
+                        height: parent.height;
+                        text: "Поиск заявок (Ctrl+L)";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-md;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: 18px;
+                    background: flt.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 18px;
+                        height: 18px;
+                        x: 9px;
+                        y: 9px;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/filters-dark.png") : @image-url("../assets/ui/filters-light.png");
+                        image-fit: contain;
+                    }
+                    flt := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.filter-dialog-open = true; }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 36px;
+                    height: 36px;
+                    border-radius: Theme.radius-sm;
+                    background: create-t.has-hover ? Theme.accent-blue-hover : Theme.accent-blue;
+                    Image {
+                        width: 18px;
+                        height: 18px;
+                        x: 9px;
+                        y: 9px;
+                        source: @image-url("../assets/ui/plus-white.png");
+                        image-fit: contain;
+                    }
+                    create-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.create-ticket-clicked(); }
+                    }
+                }
+            }
+        }
+
+        // Toolbar: Выбрать колонки | По дате создания
+        HorizontalLayout {
+            height: 38px;
+            padding-left: Theme.space-4;
+            padding-right: Theme.space-4;
+            spacing: Theme.space-3;
+            alignment: start;
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 28px;
+                    width: col-row.preferred-width + 16px;
+                    border-radius: Theme.radius-sm;
+                    background: col-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    col-row := HorizontalLayout {
+                        spacing: 6px;
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 16px;
+                                height: 16px;
+                                source: Theme.dark-mode ? @image-url("../assets/ui/t-columns-dark.png") : @image-url("../assets/ui/t-columns-light.png");
+                                image-fit: contain;
+                            }
+                        }
+                        Text { text: "Выбрать колонки"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; }
+                    }
+                    col-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.columns-dialog-open = true; }
+                    }
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 28px;
+                    width: srt-row.preferred-width + 16px;
+                    border-radius: Theme.radius-sm;
+                    background: srt-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    srt-row := HorizontalLayout {
+                        spacing: 6px;
+                        alignment: center;
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 16px;
+                                height: 16px;
+                                source: Theme.dark-mode ? @image-url("../assets/ui/t-sort-dark.png") : @image-url("../assets/ui/t-sort-light.png");
+                                image-fit: contain;
+                            }
+                        }
+                        Text { text: root.sort-label; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; }
+                        VerticalLayout {
+                            alignment: center;
+                            Image {
+                                width: 10px;
+                                height: 10px;
+                                source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
+                                image-fit: contain;
+                            }
+                        }
+                    }
+                    srt-t := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.sort-menu-open = !root.sort-menu-open; }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-default; }
+
+        // Table header (exact same x and column widths as rows)
+        Rectangle {
+            height: 36px;
+            background: Theme.bg-panel;
+            clip: true;
+
+            HorizontalLayout {
+                x: root.table-pad-x;
+                width: root.table-inner-w;
+                height: parent.height;
+                spacing: 0px;
+
+                // Номер
+                Rectangle {
+                    width: root.w-num;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Text {
+                        x: 0px;
+                        width: parent.width - 10px;
+                        height: parent.height;
+                        text: "Номер";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { x: parent.width - 5px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Чат
+                Rectangle {
+                    width: root.w-chat;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Image {
+                        width: 14px;
+                        height: 14px;
+                        x: (parent.width - self.width - 4px) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: @image-url("../assets/ui/t-chat.png");
+                        image-fit: contain;
+                        opacity: 0.65;
+                    }
+                    Rectangle { x: parent.width - 3px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Отслеживание
+                if root.col-watch-visible: Rectangle {
+                    width: root.w-watch;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Image {
+                        width: 15px;
+                        height: 15px;
+                        x: (parent.width - self.width - 4px) / 2;
+                        y: (parent.height - self.height) / 2;
+                        source: Theme.dark-mode ? @image-url("../assets/ui/t-eye-off-dark.png") : @image-url("../assets/ui/t-eye-off-light.png");
+                        image-fit: contain;
+                        opacity: 0.7;
+                    }
+                    Rectangle { x: parent.width - 3px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Тема
+                Rectangle {
+                    width: root.w-title;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Text {
+                        x: 6px;
+                        width: parent.width - 14px;
+                        height: parent.height;
+                        text: "Тема";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { x: parent.width - 3px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Вид работ
+                if root.col-kind-visible: Rectangle {
+                    width: root.w-kind;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Text {
+                        x: 6px;
+                        width: parent.width - 14px;
+                        height: parent.height;
+                        text: "Вид работ";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { x: parent.width - 3px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Статус
+                Rectangle {
+                    width: root.w-status;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Text {
+                        x: 6px;
+                        width: parent.width - 14px;
+                        height: parent.height;
+                        text: "Статус";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { x: parent.width - 3px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Заказчик
+                if root.col-client-visible: Rectangle {
+                    width: root.w-client;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Text {
+                        x: 6px;
+                        width: parent.width - 14px;
+                        height: parent.height;
+                        text: "Заказчик";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { x: parent.width - 3px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Исполнитель
+                if root.col-executor-visible: Rectangle {
+                    width: root.w-exec;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Text {
+                        x: 6px;
+                        width: parent.width - 14px;
+                        height: parent.height;
+                        text: "Исполнитель";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Rectangle { x: parent.width - 3px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Срок исполнения
+                if root.col-deadline-visible: Rectangle {
+                    width: root.w-deadline;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Text {
+                        x: 6px;
+                        width: parent.width - 12px;
+                        height: parent.height;
+                        text: "Срок исполн.";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    if root.show-updated-col: Rectangle { x: parent.width - 3px; y: 10px; width: 1px; height: 16px; background: Theme.border-default; }
+                }
+
+                // Последнее изменение
+                if root.show-updated-col: Rectangle {
+                    width: root.w-updated;
+                    horizontal-stretch: 0;
+                    clip: true;
+                    Text {
+                        x: 6px;
+                        width: parent.width - 8px;
+                        height: parent.height;
+                        text: "Изменена";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-xs;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-default; }
+
+        // Empty / loading state
+        if root.tickets.length == 0: Rectangle {
+            vertical-stretch: 1;
+            VerticalLayout {
+                alignment: center;
+                spacing: Theme.space-3;
+                Text {
+                    text: root.tickets-loading ? "Загрузка заявок…" : "Заявок не найдено";
+                    color: Theme.text-secondary;
+                    font-size: Theme.font-base;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+                Text {
+                    text: root.tickets-loading ? "Получаем актуальный список с сервера" : "Попробуйте изменить фильтр или обновить список";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-sm;
+                    horizontal-alignment: center;
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    Rectangle {
+                        height: 32px;
+                        width: 112px;
+                        border-radius: Theme.radius-sm;
+                        background: Theme.bg-panel;
+                        border-width: 1px;
+                        border-color: Theme.border-default;
+                        Text {
+                            text: "Обновить";
+                            color: Theme.text-primary;
+                            font-size: Theme.font-sm;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.filter-applied(
+                                    root.search-text,
+                                    root.filter-status-preset,
+                                    root.filter-priority,
+                                    root.filter-channel-id,
+                                    root.filter-kind-id,
+                                    root.filter-type-id,
+                                    root.filter-sort-by-update
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Table rows (exact pixel-aligned cells matching header)
+        if root.tickets.length > 0: ListView {
+            vertical-stretch: 1;
+            content-width: self.width;
+            for tk in root.tickets: Rectangle {
+                height: 60px;
+                background: tk.is-selected ? Theme.bg-selected : (rt.has-hover ? Theme.bg-hover : Theme.transparent-color);
+
+                rt := TouchArea {
+                    width: 100%;
+                    height: 100%;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.ticket-selected(tk.id);
+                    }
+                    double-clicked => {
+                        root.ticket-selected(tk.id);
+                        root.detail-open = true;
+                    }
+                }
+
+                HorizontalLayout {
+                    x: root.table-pad-x;
+                    width: root.table-inner-w;
+                    height: parent.height;
+                    spacing: 0px;
+
+                    // 1. Номер + приоритет + дата создания
+                    Rectangle {
+                        width: root.w-num;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        VerticalLayout {
+                            width: parent.width - 8px;
+                            height: parent.height;
+                            alignment: center;
+                            spacing: 2px;
+                            HorizontalLayout {
+                                spacing: 5px;
+                                alignment: start;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Image {
+                                        width: 12px;
+                                        height: 12px;
+                                        source: tk.priority-kind == 2
+                                            ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-high-dark.png") : @image-url("../assets/ui/t-prio-high-light.png"))
+                                            : tk.priority-kind == 0
+                                            ? (Theme.dark-mode ? @image-url("../assets/ui/t-prio-low-dark.png") : @image-url("../assets/ui/t-prio-low-light.png"))
+                                            : (Theme.dark-mode ? @image-url("../assets/ui/t-prio-std-dark.png") : @image-url("../assets/ui/t-prio-std-light.png"));
+                                        image-fit: contain;
+                                    }
+                                }
+                                Text {
+                                    text: tk.number;
+                                    color: Theme.text-primary;
+                                    font-size: Theme.font-sm;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            Text {
+                                text: tk.created-label;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // 2. Чат (кликабельная иконка)
+                    Rectangle {
+                        width: root.w-chat;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        Rectangle {
+                            width: 26px;
+                            height: 26px;
+                            x: (parent.width - self.width - 4px) / 2;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: 13px;
+                            background: chat-btn-t.has-hover ? Theme.bg-plate : Theme.transparent-color;
+                            Image {
+                                width: 15px;
+                                height: 15px;
+                                x: 5.5px;
+                                y: 5.5px;
+                                source: @image-url("../assets/ui/t-chat.png");
+                                image-fit: contain;
+                                opacity: chat-btn-t.has-hover ? 1.0 : 0.85;
+                            }
+                            chat-btn-t := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => {
+                                    root.ticket-selected(tk.id);
+                                    root.open-client-chat();
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. Отслеживание (глаз)
+                    if root.col-watch-visible: Rectangle {
+                        width: root.w-watch;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        Image {
+                            width: 16px;
+                            height: 16px;
+                            x: (parent.width - self.width - 4px) / 2;
+                            y: (parent.height - self.height) / 2;
+                            source: tk.is-watched
+                                ? (Theme.dark-mode ? @image-url("../assets/ui/t-eye-on-dark.png") : @image-url("../assets/ui/t-eye-on-light.png"))
+                                : (Theme.dark-mode ? @image-url("../assets/ui/t-eye-off-dark.png") : @image-url("../assets/ui/t-eye-off-light.png"));
+                            image-fit: contain;
+                            opacity: tk.is-watched ? 1.0 : 0.55;
+                        }
+                    }
+
+                    // 4. Тема (до 2 строк, top-aligned чтобы 3+ строки не обрезали 1-ю строку сверху)
+                    Rectangle {
+                        width: root.w-title;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        Text {
+                            x: 6px;
+                            y: 10px;
+                            width: max(0px, parent.width - 14px);
+                            height: parent.height - 20px;
+                            text: tk.title;
+                            color: Theme.text-primary;
+                            font-size: Theme.font-sm;
+                            vertical-alignment: top;
+                            wrap: word-wrap;
+                            overflow: elide;
+                        }
+                    }
+
+                    // 5. Вид работ (до 2 строк, top-aligned)
+                    if root.col-kind-visible: Rectangle {
+                        width: root.w-kind;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        Text {
+                            x: 6px;
+                            y: 10px;
+                            width: max(0px, parent.width - 14px);
+                            height: parent.height - 20px;
+                            text: tk.kind-label != "" ? tk.kind-label : "—";
+                            color: Theme.text-secondary;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: top;
+                            wrap: word-wrap;
+                            overflow: elide;
+                        }
+                    }
+
+                    // 6. Статус (outlined бейдж, строго по левому краю колонки)
+                    Rectangle {
+                        width: root.w-status;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        Rectangle {
+                            x: 6px;
+                            y: (parent.height - self.height) / 2;
+                            height: 24px;
+                            width: min(parent.width - 14px, st-lbl.preferred-width + 16px);
+                            border-radius: Theme.radius-xs;
+                            border-width: 1px;
+                            border-color: Theme.ticket-status-color(tk.status-color-kind);
+                            st-lbl := Text {
+                                x: 6px;
+                                width: parent.width - 12px;
+                                height: parent.height;
+                                text: tk.status-label;
+                                color: Theme.ticket-status-color(tk.status-color-kind);
+                                font-size: Theme.font-xs;
+                                font-weight: 600;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // 7. Заказчик (аватар 28px при широком окне + имя + компания, клип внутри колонки)
+                    if root.col-client-visible: Rectangle {
+                        width: root.w-client;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        if !root.compact-table: Avatar {
+                            x: 6px;
+                            y: (parent.height - self.height) / 2;
+                            size: 28px;
+                            letter: tk.client-letter != "" ? tk.client-letter : "?";
+                            color-idx: tk.client-color-idx;
+                        }
+                        VerticalLayout {
+                            x: !root.compact-table ? 42px : 6px;
+                            width: max(0px, parent.width - (!root.compact-table ? 50px : 12px));
+                            height: parent.height;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                width: parent.width;
+                                text: tk.client-name != "" ? tk.client-name : "—";
+                                color: Theme.text-primary;
+                                font-size: Theme.font-xs;
+                                font-weight: 500;
+                                overflow: elide;
+                            }
+                            if tk.client-company != "": Text {
+                                width: parent.width;
+                                text: tk.client-company;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // 8. Исполнитель (аватар 28px при широком окне + ФИО + компания)
+                    if root.col-executor-visible: Rectangle {
+                        width: root.w-exec;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        if !root.compact-table && tk.executor-name != "": Avatar {
+                            x: 6px;
+                            y: (parent.height - self.height) / 2;
+                            size: 28px;
+                            letter: tk.executor-letter != "" ? tk.executor-letter : "?";
+                            color-idx: tk.executor-color-idx;
+                        }
+                        VerticalLayout {
+                            x: (!root.compact-table && tk.executor-name != "") ? 42px : 6px;
+                            width: max(0px, parent.width - ((!root.compact-table && tk.executor-name != "") ? 50px : 12px));
+                            height: parent.height;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                width: parent.width;
+                                text: tk.executor-name != "" ? tk.executor-name : "Не назначен";
+                                color: tk.executor-name != "" ? Theme.text-primary : Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                font-weight: tk.executor-name != "" ? 500 : 400;
+                                overflow: elide;
+                            }
+                            if tk.executor-company != "": Text {
+                                width: parent.width;
+                                text: tk.executor-company;
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // 9. Срок исполнения (2 строки: дата + время, без обрезки; если нет — "—")
+                    if root.col-deadline-visible: Rectangle {
+                        width: root.w-deadline;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        VerticalLayout {
+                            x: 6px;
+                            width: max(0px, parent.width - 12px);
+                            height: parent.height;
+                            alignment: center;
+                            spacing: 1px;
+                            Text {
+                                width: parent.width;
+                                text: tk.deadline-date != "" ? tk.deadline-date : (tk.deadline-label != "" ? tk.deadline-label : "—");
+                                color: tk.deadline-overdue ? Theme.text-danger : (tk.deadline-label != "" ? Theme.text-secondary : Theme.text-muted);
+                                font-size: Theme.font-xs;
+                                font-weight: tk.deadline-overdue ? 500 : 400;
+                                overflow: elide;
+                            }
+                            if tk.deadline-time != "": Text {
+                                width: parent.width;
+                                text: tk.deadline-time;
+                                color: tk.deadline-overdue ? Theme.text-danger : Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                overflow: elide;
+                            }
+                        }
+                    }
+
+                    // 10. Последнее изменение
+                    if root.show-updated-col: Rectangle {
+                        width: root.w-updated;
+                        horizontal-stretch: 0;
+                        clip: true;
+                        Text {
+                            x: 6px;
+                            width: max(0px, parent.width - 8px);
+                            height: parent.height;
+                            text: tk.updated-label != "" ? tk.updated-label : "—";
+                            color: Theme.text-muted;
+                            font-size: Theme.font-xs;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+
+                Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border-subtle; }
+            }
+        }
+    }
+
+    if !root.overlay-only && root.sort-menu-open: TicketSortMenu {
+        width: 100%;
+        height: 100%;
+        search-text: root.search-text;
+        filter-status-preset: root.filter-status-preset;
+        filter-priority: root.filter-priority;
+        filter-channel-id: root.filter-channel-id;
+        filter-kind-id: root.filter-kind-id;
+        filter-type-id: root.filter-type-id;
+        filter-sort-by-update <=> root.filter-sort-by-update;
+        sort-label <=> root.sort-label;
+        sort-menu-open <=> root.sort-menu-open;
+        filter-applied(s, st, pr, ch, kd, tp, by-upd) => { root.filter-applied(s, st, pr, ch, kd, tp, by-upd); }
+    }
+
+    if !root.overlay-only && root.columns-dialog-open: TicketColumnsDialog {
+        width: 100%;
+        height: 100%;
+        columns-dialog-open <=> root.columns-dialog-open;
+        col-watch-visible <=> root.col-watch-visible;
+        col-kind-visible <=> root.col-kind-visible;
+        col-client-visible <=> root.col-client-visible;
+        col-executor-visible <=> root.col-executor-visible;
+        col-deadline-visible <=> root.col-deadline-visible;
+        col-updated-visible <=> root.col-updated-visible;
+    }
+
+    if !root.overlay-only && root.filter-dialog-open: TicketFilterDialog {
+        width: 100%;
+        height: 100%;
+        search-text: root.search-text;
+        filter-sort-by-update: root.filter-sort-by-update;
+        filter-dialog-open <=> root.filter-dialog-open;
+        filter-status-preset <=> root.filter-status-preset;
+        filter-priority <=> root.filter-priority;
+        filter-channel-id <=> root.filter-channel-id;
+        filter-kind-id <=> root.filter-kind-id;
+        filter-type-id <=> root.filter-type-id;
+        filter-applied(s, st, pr, ch, kd, tp, by-upd) => { root.filter-applied(s, st, pr, ch, kd, tp, by-upd); }
+    }
+
+    if root.detail-open: TicketDetailModal {
+        width: 100%;
+        height: 100%;
+        ticket-statuses: root.ticket-statuses;
+        ticket-kinds: root.ticket-kinds;
+        ticket-types: root.ticket-types;
+        ticket-channels: root.ticket-channels;
+        ticket-executors: root.ticket-executors;
+        active-number: root.active-number;
+        active-created: root.active-created;
+        active-title <=> root.active-title;
+        active-status-id <=> root.active-status-id;
+        active-status <=> root.active-status;
+        active-status-kind: root.active-status-kind;
+        active-priority-code <=> root.active-priority-code;
+        active-priority <=> root.active-priority;
+        active-client: root.active-client;
+        active-line: root.active-line;
+        active-author: root.active-author;
+        active-executor-id <=> root.active-executor-id;
+        active-executor <=> root.active-executor;
+        active-channel-id <=> root.active-channel-id;
+        active-channel <=> root.active-channel;
+        active-type-id <=> root.active-type-id;
+        active-type <=> root.active-type;
+        active-kind-id <=> root.active-kind-id;
+        active-kind <=> root.active-kind;
+        active-duration-hhmm <=> root.active-duration-hhmm;
+        active-deadline <=> root.active-deadline;
+        active-description <=> root.active-description;
+        active-result <=> root.active-result;
+        active-is-subscribed: root.active-is-subscribed;
+        active-subscription-label: root.active-subscription-label;
+        active-files: root.active-files;
+        active-messages: root.active-messages;
+        upload-progress: root.upload-progress;
+        upload-label: root.upload-label;
+        detail-open <=> root.detail-open;
+        detail-tab <=> root.detail-tab;
+        reply-text <=> root.reply-text;
+        editing-msg-id <=> root.editing-msg-id;
+        confirm-del-msg-open <=> root.confirm-del-msg-open;
+        pending-del-msg-id <=> root.pending-del-msg-id;
+        shadow-menu-open <=> root.shadow-menu-open;
+        confirm-shadow-open <=> root.confirm-shadow-open;
+        pending-shadow-sub <=> root.pending-shadow-sub;
+        pending-shadow-type <=> root.pending-shadow-type;
+        pending-shadow-label <=> root.pending-shadow-label;
+        confirm-save-open <=> root.confirm-save-open;
+        pending-save-close <=> root.pending-save-close;
+        param-picker-kind <=> root.param-picker-kind;
+        send-reply(t) => { root.send-reply(t); }
+        edit-message(id, t) => { root.edit-message(id, t); }
+        delete-message(id) => { root.delete-message(id); }
+        download-file(id, name) => { root.download-file(id, name); }
+        attach-file() => { root.attach-file(); }
+        delete-file(id) => { root.delete-file(id); }
+        save-edit(close-after) => { root.save-edit(close-after); }
+        set-shadowing(sub, kind) => { root.set-shadowing(sub, kind); }
+        open-client-chat() => { root.open-client-chat(); }
+    }
+
+    if root.create-open: TicketCreateModal {
+        width: 100%;
+        height: 100%;
+        create-lines: root.create-lines;
+        create-clients: root.create-clients;
+        create-kinds: root.create-kinds;
+        create-types: root.create-types;
+        ticket-channels: root.ticket-channels;
+        ticket-executors: root.ticket-executors;
+        create-open <=> root.create-open;
+        line-id <=> root.create-line-id;
+        line-name <=> root.create-line-name;
+        initiator-id <=> root.create-initiator-id;
+        initiator-name <=> root.create-initiator-name;
+        executor-id <=> root.create-executor-id;
+        executor-name <=> root.create-executor-name;
+        kind-id <=> root.create-kind-id;
+        kind-name <=> root.create-kind-name;
+        type-id <=> root.create-type-id;
+        type-name <=> root.create-type-name;
+        channel-id <=> root.create-channel-id;
+        channel-name <=> root.create-channel-name;
+        status-id <=> root.create-status-id;
+        status-name <=> root.create-status-name;
+        priority-code <=> root.create-priority-code;
+        priority-label <=> root.create-priority-label;
+        summary <=> root.create-summary;
+        description <=> root.create-description;
+        result <=> root.create-result;
+        duration-hhmm <=> root.create-duration-hhmm;
+        deadline <=> root.create-deadline;
+        submitting <=> root.create-submitting;
+        validation-error <=> root.create-validation-error;
+        picker-kind <=> root.create-picker-kind;
+        line-selected(lid) => { root.create-line-selected(lid); }
+        kind-selected(kid) => { root.create-kind-selected(kid); }
+        search-clients(lid, q) => { root.create-search-clients(lid, q); }
+        submit-create() => { root.create-submitted(); }
+    }
+}

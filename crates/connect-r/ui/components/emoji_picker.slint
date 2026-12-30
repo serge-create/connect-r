@@ -1,0 +1,180 @@
+import { ListView } from "std-widgets.slint";
+import { Theme } from "../theme.slint";
+
+export component EmojiPickerPopup inherits Rectangle {
+    in property <bool> open: false;
+    in property <[string]> emojis;
+    in property <string> category-label: "Недавние";
+    in-out property <int> active-category: 0;
+    callback emoji-selected(string);
+    callback category-selected(int);
+    callback closed();
+
+    visible: root.open;
+    width: 312px;
+    height: 318px;
+    border-radius: Theme.radius-md;
+    background: Theme.bg-popup;
+    border-width: 1px;
+    border-color: Theme.border-default;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: Theme.shadow-md;
+
+    VerticalLayout {
+        padding: 0;
+        spacing: 0;
+
+        // Category title row
+        HorizontalLayout {
+            height: 30px;
+            padding-left: Theme.space-3;
+            padding-right: Theme.space-2;
+            alignment: space-between;
+
+            Text {
+                text: root.category-label;
+                color: Theme.text-secondary;
+                font-family: Theme.font-family;
+                font-size: Theme.font-sm;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 24px;
+                    height: 24px;
+                    border-radius: Theme.radius-xs;
+                    background: cl.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                    Image {
+                        width: 11px;
+                        height: 11px;
+                        x: 6.5px;
+                        y: 6.5px;
+                        source: Theme.dark-mode
+                            ? @image-url("../assets/ui/close-dark.png")
+                            : @image-url("../assets/ui/close-light.png");
+                        image-fit: contain;
+                    }
+                    cl := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => { root.closed(); }
+                    }
+                }
+            }
+        }
+
+        // Scrollable 7-column emoji grid
+        ListView {
+            vertical-stretch: 1;
+            content-width: self.width;
+            for row-idx in Math.ceil(root.emojis.length / 7): HorizontalLayout {
+                height: 38px;
+                padding-left: 8px;
+                padding-right: 8px;
+                spacing: 2px;
+                alignment: start;
+
+                for col-idx in 7: Rectangle {
+                    property <int> idx: row-idx * 7 + col-idx;
+                    width: 40px;
+                    height: 36px;
+                    border-radius: Theme.radius-sm;
+                    background: (idx < root.emojis.length && et.has-hover) ? Theme.bg-selected : Theme.transparent-color;
+                    visible: idx < root.emojis.length;
+
+                    if idx < root.emojis.length: Text {
+                        text: root.emojis[idx];
+                        font-size: 20px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    et := TouchArea {
+                        enabled: idx < root.emojis.length;
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if idx < root.emojis.length {
+                                root.emoji-selected(root.emojis[idx]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border-default; }
+
+        // Bottom 7 category tabs (exact order matching reference chat_composer__emoji_recent)
+        HorizontalLayout {
+            height: 40px;
+            padding-left: 4px;
+            padding-right: 4px;
+            spacing: 0;
+
+            for tab[idx] in [
+                { id: 0 },
+                { id: 1 },
+                { id: 2 },
+                { id: 3 },
+                { id: 4 },
+                { id: 5 },
+                { id: 6 },
+            ]: Rectangle {
+                horizontal-stretch: 1;
+                background: tt.has-hover ? Theme.hover-tint : Theme.transparent-color;
+
+                Image {
+                    width: 20px;
+                    height: 20px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    image-fit: contain;
+                    source: idx == 0
+                        ? (Theme.dark-mode
+                            ? (root.active-category == 0 ? @image-url("../assets/emoji/recent-active-dark.png") : @image-url("../assets/emoji/recent-dark.png"))
+                            : (root.active-category == 0 ? @image-url("../assets/emoji/recent-active-light.png") : @image-url("../assets/emoji/recent-light.png")))
+                        : idx == 1
+                        ? (Theme.dark-mode
+                            ? (root.active-category == 1 ? @image-url("../assets/emoji/people-active-dark.png") : @image-url("../assets/emoji/people-dark.png"))
+                            : (root.active-category == 1 ? @image-url("../assets/emoji/people-active-light.png") : @image-url("../assets/emoji/people-light.png")))
+                        : idx == 2
+                        ? (Theme.dark-mode
+                            ? (root.active-category == 2 ? @image-url("../assets/emoji/nature-active-dark.png") : @image-url("../assets/emoji/nature-dark.png"))
+                            : (root.active-category == 2 ? @image-url("../assets/emoji/nature-active-light.png") : @image-url("../assets/emoji/nature-light.png")))
+                        : idx == 3
+                        ? (Theme.dark-mode
+                            ? (root.active-category == 3 ? @image-url("../assets/emoji/foods-active-dark.png") : @image-url("../assets/emoji/foods-dark.png"))
+                            : (root.active-category == 3 ? @image-url("../assets/emoji/foods-active-light.png") : @image-url("../assets/emoji/foods-light.png")))
+                        : idx == 4
+                        ? (Theme.dark-mode
+                            ? (root.active-category == 4 ? @image-url("../assets/emoji/objects-active-dark.png") : @image-url("../assets/emoji/objects-dark.png"))
+                            : (root.active-category == 4 ? @image-url("../assets/emoji/objects-active-light.png") : @image-url("../assets/emoji/objects-light.png")))
+                        : idx == 5
+                        ? (Theme.dark-mode
+                            ? (root.active-category == 5 ? @image-url("../assets/emoji/travels-active-dark.png") : @image-url("../assets/emoji/travels-dark.png"))
+                            : (root.active-category == 5 ? @image-url("../assets/emoji/travels-active-light.png") : @image-url("../assets/emoji/travels-light.png")))
+                        : (Theme.dark-mode
+                            ? (root.active-category == 6 ? @image-url("../assets/emoji/activity-active-dark.png") : @image-url("../assets/emoji/activity-dark.png"))
+                            : (root.active-category == 6 ? @image-url("../assets/emoji/activity-active-light.png") : @image-url("../assets/emoji/activity-light.png")));
+                }
+
+                if root.active-category == idx: Rectangle {
+                    y: parent.height - 2px;
+                    width: parent.width;
+                    height: 2px;
+                    background: Theme.accent-blue;
+                }
+
+                tt := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        root.active-category = idx;
+                        root.category-selected(idx);
+                    }
+                }
+            }
+        }
+    }
+}

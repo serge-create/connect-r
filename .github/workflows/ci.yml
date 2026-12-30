@@ -1,0 +1,71 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check-and-test:
+    name: Build, Test & Clippy (Windows x64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_TARGET_DIR: ${{ github.workspace }}\.cargo-target
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Enable fast lld-link linker
+        run: |
+          . .\scripts\enable-lld.ps1
+          if ($env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER) {
+            "CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER=$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Run workspace tests (including headless visual_snapshots)
+        run: |
+          cargo test --workspace
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Clippy (-D warnings)
+        run: |
+          cargo clippy --workspace --all-targets -- -D warnings
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build connect-r (snap profile)
+        run: |
+          cargo build --profile snap -p connect-r
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run --smoke-check in isolated temp directory
+        run: |
+          $smokeDir = Join-Path $env:RUNNER_TEMP "connect-r-smoke"
+          if (Test-Path $smokeDir) { Remove-Item -Recurse -Force $smokeDir }
+          New-Item -ItemType Directory -Force -Path $smokeDir | Out-Null
+          $env:CONNECT_DATA_DIR = $smokeDir
+          try {
+            & "$env:CARGO_TARGET_DIR\snap\connect-r.exe" --smoke-check
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } finally {
+            Remove-Item -Recurse -Force $smokeDir -ErrorAction SilentlyContinue
+          }
