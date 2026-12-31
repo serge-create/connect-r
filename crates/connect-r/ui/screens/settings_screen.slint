@@ -3,6 +3,7 @@ import { DeviceItemData, SettingsSearchState } from "../types.slint";
 import { Avatar } from "../components/avatar.slint";
 import { ToggleSwitch } from "../components/toggle_switch.slint";
 import { EditableTextInput } from "../components/editable_text_input.slint";
+import { SelectDropdown } from "../components/select_dropdown.slint";
 
 component SettingsNavItem inherits Rectangle {
     in property <string> title;
@@ -41,20 +42,6 @@ component SettingsNavItem inherits Rectangle {
         mouse-cursor: pointer;
         clicked => { root.clicked(); }
     }
-}
-
-component SettingsCaretDownIcon inherits Path {
-    in property <color> fill-color: Theme.text-muted;
-    width: 8px;
-    height: 5px;
-    viewbox-width: 8;
-    viewbox-height: 5;
-    fill: root.fill-color;
-    stroke: Theme.transparent-color;
-    MoveTo { x: 0.5; y: 0.5; }
-    LineTo { x: 7.5; y: 0.5; }
-    LineTo { x: 4.0; y: 4.5; }
-    Close {}
 }
 
 component SettingsCard inherits Rectangle {
@@ -195,7 +182,6 @@ export component SettingsScreen inherits Rectangle {
 
     // Theme & Appearance (0 Светлая, 1 Тёмная, 2 Как в системе)
     in-out property <int> theme-mode-idx: 1;
-    in-out property <bool> theme-menu-open: false;
     in-out property <int> light-scheme-idx: 1;
 
     // Active persisted settings (all bound from top-level MainWindow)
@@ -207,25 +193,33 @@ export component SettingsScreen inherits Rectangle {
     in-out property <bool> autostart-with-os: false;
     in-out property <bool> start-minimized: false;
     in-out property <int> auto-away-idx: 0;
-    in-out property <bool> auto-away-menu-open: false;
     in-out property <bool> away-on-screen-lock: false;
     in-out property <bool> logging-enabled: true;
     in property <string> logs-dir-display: "";
     in property <bool> has-provided-lines: false;
     in-out property <int> clients-period-idx: 2;
-    in-out property <bool> clients-period-menu-open: false;
     in-out property <int> birthday-notify-idx: 4;
-    in-out property <bool> birthday-notify-menu-open: false;
     in property <bool> downloads-custom-mode: false;
     in property <string> downloads-dir-display: "";
     in-out property <int> auto-download-size-idx: 1;
-    in-out property <bool> auto-download-size-menu-open: false;
     in-out property <bool> auto-download-line: true;
     in-out property <bool> auto-download-ticket: true;
     in-out property <bool> auto-download-personal: true;
     in-out property <bool> auto-download-group: true;
     in property <string> cache-size-label: "Подсчёт…";
     in property <bool> cache-busy: false;
+
+    // Programmatic QA hooks (scroll + open floating dropdown popup)
+    in property <int> dropdown-open-target: 0;
+    in property <int> dropdown-open-seq: 0;
+    in property <length> qa-scroll-y: 0px;
+    in property <int> qa-scroll-seq: 0;
+
+    changed qa-scroll-seq => {
+        if root.qa-scroll-seq > 0 {
+            flick.content-y = root.qa-scroll-y;
+        }
+    }
 
     // Settings sidebar search
     in-out property <string> search-text: "";
@@ -392,13 +386,13 @@ export component SettingsScreen inherits Rectangle {
                     }
                 }
 
-                if !root.search-state.active || root.search-state.p0: SettingsNavItem { title: "Профиль"; subtitle: "Личные данные и выход"; selected: root.active-page == 0; clicked => { root.active-page = 0; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                if !root.search-state.active || root.search-state.p1: SettingsNavItem { title: "Общие настройки"; subtitle: "Оформление, подключение, о программе"; selected: root.active-page == 1; clicked => { root.active-page = 1; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                if !root.search-state.active || root.search-state.p2: SettingsNavItem { title: "Голосовая связь"; subtitle: "Динамики и микрофон"; selected: root.active-page == 2; clicked => { root.active-page = 2; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                if !root.search-state.active || root.search-state.p3: SettingsNavItem { title: "Уведомления"; subtitle: "Звуки, всплывающие окна"; selected: root.active-page == 3; clicked => { root.active-page = 3; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                if !root.search-state.active || root.search-state.p4: SettingsNavItem { title: "Устройства"; subtitle: "Активные сеансы и QR-код"; selected: root.active-page == 4; clicked => { root.active-page = 4; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; root.devices-page-opened(); } }
-                if !root.search-state.active || root.search-state.p5: SettingsNavItem { title: "Память и данные"; subtitle: "Загрузка и хранение файлов"; selected: root.active-page == 5; clicked => { root.active-page = 5; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; root.storage-page-opened(); } }
-                if !root.search-state.active || root.search-state.p6: SettingsNavItem { title: "Удаленный доступ"; subtitle: "Параметры и компоненты"; selected: root.active-page == 6; clicked => { root.active-page = 6; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p0: SettingsNavItem { title: "Профиль"; subtitle: "Личные данные и выход"; selected: root.active-page == 0; clicked => { root.active-page = 0; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p1: SettingsNavItem { title: "Общие настройки"; subtitle: "Оформление, подключение, о программе"; selected: root.active-page == 1; clicked => { root.active-page = 1; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p2: SettingsNavItem { title: "Голосовая связь"; subtitle: "Динамики и микрофон"; selected: root.active-page == 2; clicked => { root.active-page = 2; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p3: SettingsNavItem { title: "Уведомления"; subtitle: "Звуки, всплывающие окна"; selected: root.active-page == 3; clicked => { root.active-page = 3; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p4: SettingsNavItem { title: "Устройства"; subtitle: "Активные сеансы и QR-код"; selected: root.active-page == 4; clicked => { root.active-page = 4; flick.content-y = 0px; root.devices-page-opened(); } }
+                if !root.search-state.active || root.search-state.p5: SettingsNavItem { title: "Память и данные"; subtitle: "Загрузка и хранение файлов"; selected: root.active-page == 5; clicked => { root.active-page = 5; flick.content-y = 0px; root.storage-page-opened(); } }
+                if !root.search-state.active || root.search-state.p6: SettingsNavItem { title: "Удаленный доступ"; subtitle: "Параметры и компоненты"; selected: root.active-page == 6; clicked => { root.active-page = 6; flick.content-y = 0px; } }
 
                 if root.search-state.active && !root.search-state.any-visible: VerticalLayout {
                     padding: Theme.space-4;
@@ -548,69 +542,13 @@ export component SettingsScreen inherits Rectangle {
                                     }
                                     VerticalLayout {
                                         alignment: center;
-                                        Rectangle {
+                                        SelectDropdown {
                                             width: 180px;
-                                            height: 34px;
-                                            border-radius: Theme.radius-sm;
-                                            border-width: 1px;
-                                            border-color: Theme.border-default;
-                                            background: Theme.bg-input;
-                                            HorizontalLayout {
-                                                padding-left: 10px;
-                                                padding-right: 10px;
-                                                spacing: 6px;
-                                                Text {
-                                                    horizontal-stretch: 1;
-                                                    text: root.theme-mode-idx == 0 ? "Светлая"
-                                                        : (root.theme-mode-idx == 1 ? "Тёмная" : "Как в системе");
-                                                    color: Theme.text-link;
-                                                    font-size: Theme.font-md;
-                                                    vertical-alignment: center;
-                                                }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    SettingsCaretDownIcon { fill-color: Theme.text-muted; }
-                                                }
-                                            }
-                                            TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.theme-menu-open = !root.theme-menu-open; }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // 3-option inline dropdown
-                                if root.theme-menu-open: HorizontalLayout {
-                                    alignment: end;
-                                    Rectangle {
-                                        width: 180px;
-                                        border-radius: Theme.radius-sm;
-                                        background: Theme.bg-popup;
-                                        border-width: 1px;
-                                        border-color: Theme.border-default;
-                                        drop-shadow-blur: 10px;
-                                        drop-shadow-color: Theme.shadow-md;
-                                        VerticalLayout {
-                                            padding: 4px;
-                                            for opt[idx] in [
-                                                { label: "Светлая" },
-                                                { label: "Тёмная" },
-                                                { label: "Как в системе" },
-                                            ]: Rectangle {
-                                                height: 32px;
-                                                border-radius: Theme.radius-xs;
-                                                background: root.theme-mode-idx == idx ? Theme.bg-selected : (ot.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
-                                                Text { x: 10px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
-                                                ot := TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => {
-                                                        root.theme-mode-idx = idx;
-                                                        root.theme-menu-open = false;
-                                                        root.theme-mode-changed(idx);
-                                                    }
-                                                }
-                                            }
+                                            options: ["Светлая", "Тёмная", "Как в системе"];
+                                            current-index <=> root.theme-mode-idx;
+                                            container-height: root.height;
+                                            open-seq: root.dropdown-open-target == 1 ? root.dropdown-open-seq : 0;
+                                            selected(idx) => { root.theme-mode-changed(idx); }
                                         }
                                     }
                                 }
@@ -753,69 +691,13 @@ export component SettingsScreen inherits Rectangle {
                                     }
                                     VerticalLayout {
                                         alignment: center;
-                                        Rectangle {
+                                        SelectDropdown {
                                             width: 130px;
-                                            height: 34px;
-                                            border-radius: Theme.radius-sm;
-                                            border-width: 1px;
-                                            border-color: Theme.border-default;
-                                            background: Theme.bg-input;
-                                            HorizontalLayout {
-                                                padding-left: 10px;
-                                                padding-right: 10px;
-                                                spacing: 6px;
-                                                Text {
-                                                    horizontal-stretch: 1;
-                                                    text: root.clients-period-idx == 0 ? "7 дней"
-                                                        : (root.clients-period-idx == 1 ? "30 дней"
-                                                        : (root.clients-period-idx == 3 ? "90 дней" : "60 дней"));
-                                                    color: Theme.text-link;
-                                                    font-size: Theme.font-md;
-                                                    vertical-alignment: center;
-                                                }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    SettingsCaretDownIcon { fill-color: Theme.text-muted; }
-                                                }
-                                            }
-                                            TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.clients-period-menu-open = !root.clients-period-menu-open; }
-                                            }
-                                        }
-                                    }
-                                }
-                                if (root.has-provided-lines || root.demo-mode) && root.clients-period-menu-open: HorizontalLayout {
-                                    alignment: end;
-                                    Rectangle {
-                                        width: 130px;
-                                        border-radius: Theme.radius-sm;
-                                        background: Theme.bg-popup;
-                                        border-width: 1px;
-                                        border-color: Theme.border-default;
-                                        drop-shadow-blur: 10px;
-                                        drop-shadow-color: Theme.shadow-md;
-                                        VerticalLayout {
-                                            padding: 4px;
-                                            for opt[idx] in [
-                                                { label: "7 дней" },
-                                                { label: "30 дней" },
-                                                { label: "60 дней" },
-                                                { label: "90 дней" },
-                                            ]: Rectangle {
-                                                height: 30px;
-                                                border-radius: Theme.radius-xs;
-                                                background: root.clients-period-idx == idx ? Theme.bg-selected : (cp-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
-                                                Text { x: 10px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
-                                                cp-t := TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => {
-                                                        root.clients-period-idx = idx;
-                                                        root.clients-period-menu-open = false;
-                                                        root.clients-period-changed(idx);
-                                                    }
-                                                }
-                                            }
+                                            options: ["7 дней", "30 дней", "60 дней", "90 дней"];
+                                            current-index <=> root.clients-period-idx;
+                                            container-height: root.height;
+                                            open-seq: root.dropdown-open-target == 2 ? root.dropdown-open-seq : 0;
+                                            selected(idx) => { root.clients-period-changed(idx); }
                                         }
                                     }
                                 }
@@ -853,78 +735,13 @@ export component SettingsScreen inherits Rectangle {
                                     }
                                     VerticalLayout {
                                         alignment: center;
-                                        Rectangle {
+                                        SelectDropdown {
                                             width: 150px;
-                                            height: 34px;
-                                            border-radius: Theme.radius-sm;
-                                            border-width: 1px;
-                                            border-color: Theme.border-default;
-                                            background: Theme.bg-input;
-                                            HorizontalLayout {
-                                                padding-left: 10px;
-                                                padding-right: 10px;
-                                                spacing: 6px;
-                                                Text {
-                                                    horizontal-stretch: 1;
-                                                    text: root.auto-away-idx == 1 ? "1 мин"
-                                                        : (root.auto-away-idx == 2 ? "3 мин"
-                                                        : (root.auto-away-idx == 3 ? "5 мин"
-                                                        : (root.auto-away-idx == 4 ? "10 мин"
-                                                        : (root.auto-away-idx == 5 ? "15 мин"
-                                                        : (root.auto-away-idx == 6 ? "30 мин"
-                                                        : (root.auto-away-idx == 7 ? "60 мин" : "Выключено"))))));
-                                                    color: Theme.text-link;
-                                                    font-size: Theme.font-md;
-                                                    vertical-alignment: center;
-                                                }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    SettingsCaretDownIcon { fill-color: Theme.text-muted; }
-                                                }
-                                            }
-                                            TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.auto-away-menu-open = !root.auto-away-menu-open; }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if root.auto-away-menu-open: HorizontalLayout {
-                                    alignment: end;
-                                    Rectangle {
-                                        width: 150px;
-                                        border-radius: Theme.radius-sm;
-                                        background: Theme.bg-popup;
-                                        border-width: 1px;
-                                        border-color: Theme.border-default;
-                                        drop-shadow-blur: 10px;
-                                        drop-shadow-color: Theme.shadow-md;
-                                        VerticalLayout {
-                                            padding: 4px;
-                                            for opt[idx] in [
-                                                { label: "Выключено" },
-                                                { label: "1 мин" },
-                                                { label: "3 мин" },
-                                                { label: "5 мин" },
-                                                { label: "10 мин" },
-                                                { label: "15 мин" },
-                                                { label: "30 мин" },
-                                                { label: "60 мин" },
-                                            ]: Rectangle {
-                                                height: 30px;
-                                                border-radius: Theme.radius-xs;
-                                                background: root.auto-away-idx == idx ? Theme.bg-selected : (aa-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
-                                                Text { x: 10px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
-                                                aa-t := TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => {
-                                                        root.auto-away-idx = idx;
-                                                        root.auto-away-menu-open = false;
-                                                        root.auto-away-changed(idx);
-                                                    }
-                                                }
-                                            }
+                                            options: ["Выключено", "1 мин", "3 мин", "5 мин", "10 мин", "15 мин", "30 мин", "60 мин"];
+                                            current-index <=> root.auto-away-idx;
+                                            container-height: root.height;
+                                            open-seq: root.dropdown-open-target == 3 ? root.dropdown-open-seq : 0;
+                                            selected(idx) => { root.auto-away-changed(idx); }
                                         }
                                     }
                                 }
@@ -1046,73 +863,13 @@ export component SettingsScreen inherits Rectangle {
                                     }
                                     VerticalLayout {
                                         alignment: center;
-                                        Rectangle {
+                                        SelectDropdown {
                                             width: 150px;
-                                            height: 34px;
-                                            border-radius: Theme.radius-sm;
-                                            border-width: 1px;
-                                            border-color: Theme.border-default;
-                                            background: Theme.bg-input;
-                                            HorizontalLayout {
-                                                padding-left: 10px;
-                                                padding-right: 10px;
-                                                spacing: 6px;
-                                                Text {
-                                                    horizontal-stretch: 1;
-                                                    text: root.birthday-notify-idx == 0 ? "Никогда"
-                                                        : (root.birthday-notify-idx == 1 ? "За 1 день"
-                                                        : (root.birthday-notify-idx == 2 ? "За 2 дня"
-                                                        : (root.birthday-notify-idx == 3 ? "За 3 дня"
-                                                        : (root.birthday-notify-idx == 5 ? "За месяц" : "За неделю"))));
-                                                    color: Theme.text-link;
-                                                    font-size: Theme.font-md;
-                                                    vertical-alignment: center;
-                                                }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    SettingsCaretDownIcon { fill-color: Theme.text-muted; }
-                                                }
-                                            }
-                                            TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.birthday-notify-menu-open = !root.birthday-notify-menu-open; }
-                                            }
-                                        }
-                                    }
-                                }
-                                if root.birthday-notify-menu-open: HorizontalLayout {
-                                    alignment: end;
-                                    Rectangle {
-                                        width: 150px;
-                                        border-radius: Theme.radius-sm;
-                                        background: Theme.bg-popup;
-                                        border-width: 1px;
-                                        border-color: Theme.border-default;
-                                        drop-shadow-blur: 10px;
-                                        drop-shadow-color: Theme.shadow-md;
-                                        VerticalLayout {
-                                            padding: 4px;
-                                            for opt[idx] in [
-                                                { label: "Никогда" },
-                                                { label: "За 1 день" },
-                                                { label: "За 2 дня" },
-                                                { label: "За 3 дня" },
-                                                { label: "За неделю" },
-                                                { label: "За месяц" },
-                                            ]: Rectangle {
-                                                height: 30px;
-                                                border-radius: Theme.radius-xs;
-                                                background: root.birthday-notify-idx == idx ? Theme.bg-selected : (bd-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
-                                                Text { x: 10px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
-                                                bd-t := TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => {
-                                                        root.birthday-notify-idx = idx;
-                                                        root.birthday-notify-menu-open = false;
-                                                        root.birthday-notify-changed(idx);
-                                                    }
-                                                }
-                                            }
+                                            options: ["Никогда", "За 1 день", "За 2 дня", "За 3 дня", "За неделю", "За месяц"];
+                                            current-index <=> root.birthday-notify-idx;
+                                            container-height: root.height;
+                                            open-seq: root.dropdown-open-target == 4 ? root.dropdown-open-seq : 0;
+                                            selected(idx) => { root.birthday-notify-changed(idx); }
                                         }
                                     }
                                 }
@@ -1437,78 +1194,13 @@ export component SettingsScreen inherits Rectangle {
                                     }
                                     VerticalLayout {
                                         alignment: center;
-                                        Rectangle {
+                                        SelectDropdown {
                                             width: 140px;
-                                            height: 34px;
-                                            border-radius: Theme.radius-sm;
-                                            border-width: 1px;
-                                            border-color: Theme.border-default;
-                                            background: Theme.bg-input;
-                                            HorizontalLayout {
-                                                padding-left: 10px;
-                                                padding-right: 10px;
-                                                spacing: 6px;
-                                                Text {
-                                                    horizontal-stretch: 1;
-                                                    text: root.auto-download-size-idx == 0 ? "Любой"
-                                                        : (root.auto-download-size-idx == 1 ? "1 МБ"
-                                                        : (root.auto-download-size-idx == 2 ? "5 МБ"
-                                                        : (root.auto-download-size-idx == 3 ? "10 МБ"
-                                                        : (root.auto-download-size-idx == 4 ? "25 МБ"
-                                                        : (root.auto-download-size-idx == 5 ? "50 МБ"
-                                                        : (root.auto-download-size-idx == 6 ? "250 МБ" : "500 МБ"))))));
-                                                    color: Theme.text-link;
-                                                    font-size: Theme.font-md;
-                                                    vertical-alignment: center;
-                                                }
-                                                VerticalLayout {
-                                                    alignment: center;
-                                                    SettingsCaretDownIcon { fill-color: Theme.text-muted; }
-                                                }
-                                            }
-                                            TouchArea {
-                                                mouse-cursor: pointer;
-                                                clicked => { root.auto-download-size-menu-open = !root.auto-download-size-menu-open; }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if root.auto-download-size-menu-open: HorizontalLayout {
-                                    alignment: end;
-                                    Rectangle {
-                                        width: 140px;
-                                        border-radius: Theme.radius-sm;
-                                        background: Theme.bg-popup;
-                                        border-width: 1px;
-                                        border-color: Theme.border-default;
-                                        drop-shadow-blur: 10px;
-                                        drop-shadow-color: Theme.shadow-md;
-                                        VerticalLayout {
-                                            padding: 4px;
-                                            for opt[idx] in [
-                                                { label: "Любой" },
-                                                { label: "1 МБ" },
-                                                { label: "5 МБ" },
-                                                { label: "10 МБ" },
-                                                { label: "25 МБ" },
-                                                { label: "50 МБ" },
-                                                { label: "250 МБ" },
-                                                { label: "500 МБ" },
-                                            ]: Rectangle {
-                                                height: 30px;
-                                                border-radius: Theme.radius-xs;
-                                                background: root.auto-download-size-idx == idx ? Theme.bg-selected : (ads-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
-                                                Text { x: 10px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
-                                                ads-t := TouchArea {
-                                                    mouse-cursor: pointer;
-                                                    clicked => {
-                                                        root.auto-download-size-idx = idx;
-                                                        root.auto-download-size-menu-open = false;
-                                                        root.auto-download-size-changed(idx);
-                                                    }
-                                                }
-                                            }
+                                            options: ["Любой", "1 МБ", "5 МБ", "10 МБ", "25 МБ", "50 МБ", "250 МБ", "500 МБ"];
+                                            current-index <=> root.auto-download-size-idx;
+                                            container-height: root.height;
+                                            open-seq: root.dropdown-open-target == 5 ? root.dropdown-open-seq : 0;
+                                            selected(idx) => { root.auto-download-size-changed(idx); }
                                         }
                                     }
                                 }

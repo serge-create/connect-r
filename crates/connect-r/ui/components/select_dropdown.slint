@@ -1,0 +1,155 @@
+import { Theme } from "../theme.slint";
+
+component DropdownCaretDownIcon inherits Path {
+    in property <color> fill-color: Theme.text-muted;
+    width: 8px;
+    height: 5px;
+    viewbox-width: 8;
+    viewbox-height: 5;
+    fill: root.fill-color;
+    stroke: Theme.transparent-color;
+    MoveTo { x: 0.5; y: 0.5; }
+    LineTo { x: 7.5; y: 0.5; }
+    LineTo { x: 4.0; y: 4.5; }
+    Close {}
+}
+
+/// Floating select dropdown backed by Slint's native `PopupWindow`.
+/// Opening the popup NEVER expands parent cards/layouts, escapes `Flickable`
+/// clipping, flips upward automatically near the bottom edge of the window,
+/// and closes on click-outside or `Escape`.
+export component SelectDropdown inherits Rectangle {
+    in property <[string]> options;
+    in-out property <int> current-index: 0;
+    in property <string> display-text: "";
+    in property <length> container-height: 800px;
+    in property <length> popup-width: self.width;
+    in property <bool> enabled: true;
+    in property <int> open-seq: 0;
+    callback selected(int);
+
+    property <length> item-h: 30px;
+    property <length> content-h: root.options.length * root.item-h + 8px;
+    property <length> popup-h: min(252px, max(38px, root.content-h));
+    property <bool> open-upward:
+        (root.absolute-position.y + root.height + 4px + root.popup-h > root.container-height - 8px)
+        && (root.absolute-position.y > root.popup-h + 8px);
+
+    changed open-seq => {
+        if root.open-seq > 0 && root.enabled && root.options.length > 0 {
+            popup.show();
+        }
+    }
+
+    public function open-popup() {
+        if root.enabled && root.options.length > 0 {
+            popup.show();
+        }
+    }
+
+    public function close-popup() {
+        popup.close();
+    }
+
+    height: 34px;
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: trg.has-hover && root.enabled ? Theme.border-hover : Theme.border-default;
+    background: Theme.bg-input;
+    opacity: root.enabled ? 1.0 : 0.5;
+
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: 6px;
+
+        Text {
+            horizontal-stretch: 1;
+            text: root.display-text != ""
+                ? root.display-text
+                : (root.current-index >= 0 && root.current-index < root.options.length
+                    ? root.options[root.current-index]
+                    : "");
+            color: Theme.text-link;
+            font-family: Theme.font-family;
+            font-size: Theme.font-md;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        VerticalLayout {
+            alignment: center;
+            DropdownCaretDownIcon { fill-color: Theme.text-muted; }
+        }
+    }
+
+    trg := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            if root.options.length > 0 {
+                popup.show();
+            }
+        }
+    }
+
+    popup := PopupWindow {
+        x: root.width - root.popup-width;
+        y: root.open-upward ? -(root.popup-h + 4px) : root.height + 4px;
+        width: root.popup-width;
+        height: root.popup-h;
+        close-policy: close-on-click-outside;
+
+        Rectangle {
+            width: 100%;
+            height: 100%;
+            border-radius: Theme.radius-sm;
+            background: Theme.bg-popup;
+            border-width: 1px;
+            border-color: Theme.border-hover;
+            clip: true;
+
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: root.content-h;
+
+                VerticalLayout {
+                    width: parent.width;
+                    padding: 4px;
+                    spacing: 0px;
+
+                    for opt[idx] in root.options: Rectangle {
+                        height: root.item-h;
+                        border-radius: Theme.radius-xs;
+                        background: root.current-index == idx
+                            ? Theme.bg-selected
+                            : (it-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+
+                        Text {
+                            x: 10px;
+                            width: parent.width - 20px;
+                            height: parent.height;
+                            text: opt;
+                            color: Theme.text-primary;
+                            font-family: Theme.font-family;
+                            font-size: Theme.font-md;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+
+                        it-t := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.current-index = idx;
+                                popup.close();
+                                root.selected(idx);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

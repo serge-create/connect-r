@@ -70,8 +70,6 @@ export component HomeScreen inherits Rectangle {
     in-out property <string> treatments-filter: "Все обращения";
     in-out property <string> tickets-filter: "Все заявки";
     in-out property <bool> status-menu-open: false;
-    in-out property <bool> treat-menu-open: false;
-    in-out property <bool> ticket-menu-open: false;
 
     callback status-pill-clicked();
     callback extended-status-clicked();
@@ -265,9 +263,39 @@ export component HomeScreen inherits Rectangle {
                                     }
                                     tf-t := TouchArea {
                                         mouse-cursor: pointer;
-                                        clicked => {
-                                            root.treat-menu-open = !root.treat-menu-open;
-                                            root.ticket-menu-open = false;
+                                        clicked => { treat-popup.show(); }
+                                    }
+                                    treat-popup := PopupWindow {
+                                        x: 0px;
+                                        y: parent.height + 4px;
+                                        width: 210px;
+                                        height: 110px;
+                                        close-policy: close-on-click-outside;
+                                        Rectangle {
+                                            width: 100%;
+                                            height: 100%;
+                                            border-radius: Theme.radius-md;
+                                            background: Theme.bg-popup;
+                                            border-width: 1px;
+                                            border-color: Theme.border-hover;
+                                            VerticalLayout {
+                                                padding: 4px;
+                                                for opt in ["Все обращения", "Мои обращения", "Обращения в работе"]: Rectangle {
+                                                    height: 34px;
+                                                    border-radius: Theme.radius-sm;
+                                                    background: root.treatments-filter == opt
+                                                        ? Theme.bg-selected
+                                                        : (ot.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                                                    Text { x: 10px; text: opt; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
+                                                    ot := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            root.treatments-filter = opt;
+                                                            treat-popup.close();
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -338,9 +366,40 @@ export component HomeScreen inherits Rectangle {
                                     }
                                     tkf-t := TouchArea {
                                         mouse-cursor: pointer;
-                                        clicked => {
-                                            root.ticket-menu-open = !root.ticket-menu-open;
-                                            root.treat-menu-open = false;
+                                        clicked => { ticket-popup.show(); }
+                                    }
+                                    ticket-popup := PopupWindow {
+                                        x: 0px;
+                                        y: parent.height + 4px;
+                                        width: 204px;
+                                        height: 110px;
+                                        close-policy: close-on-click-outside;
+                                        Rectangle {
+                                            width: 100%;
+                                            height: 100%;
+                                            border-radius: Theme.radius-md;
+                                            background: Theme.bg-popup;
+                                            border-width: 1px;
+                                            border-color: Theme.border-hover;
+                                            VerticalLayout {
+                                                padding: 4px;
+                                                for opt in ["Все заявки", "Мои заявки", "Заявки в работе"]: Rectangle {
+                                                    height: 34px;
+                                                    border-radius: Theme.radius-sm;
+                                                    background: root.tickets-filter == opt
+                                                        ? Theme.bg-selected
+                                                        : (ot2.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                                                    Text { x: 10px; text: opt; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
+                                                    ot2 := TouchArea {
+                                                        mouse-cursor: pointer;
+                                                        clicked => {
+                                                            root.tickets-filter = opt;
+                                                            ticket-popup.close();
+                                                            root.tickets-filter-selected(opt);
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -593,71 +652,6 @@ export component HomeScreen inherits Rectangle {
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // Dropdown: Обращения filter
-    if root.treat-menu-open: Rectangle {
-        z: 60;
-        background: Theme.transparent-color;
-        TouchArea { clicked => { root.treat-menu-open = false; } }
-        Rectangle {
-            x: max(16px, (parent.width - root.col-width) / 2 + 16px);
-            y: 112px;
-            width: 210px;
-            height: treat-vl.preferred-height;
-            border-radius: Theme.radius-md;
-            background: Theme.bg-popup;
-            border-width: 1px;
-            border-color: Theme.border-default;
-            drop-shadow-blur: 12px;
-            drop-shadow-color: Theme.shadow-md;
-            treat-vl := VerticalLayout {
-                padding: 4px;
-                for opt in ["Все обращения", "Мои обращения", "Обращения в работе"]: Rectangle {
-                    height: 34px;
-                    border-radius: Theme.radius-sm;
-                    background: ot.has-hover ? Theme.bg-popup-hover : Theme.transparent-color;
-                    Text { x: 10px; text: opt; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
-                    ot := TouchArea { mouse-cursor: pointer; clicked => { root.treatments-filter = opt; root.treat-menu-open = false; } }
-                }
-            }
-        }
-    }
-
-    // Dropdown: Заявки filter
-    if root.ticket-menu-open: Rectangle {
-        z: 60;
-        background: Theme.transparent-color;
-        TouchArea { clicked => { root.ticket-menu-open = false; } }
-        Rectangle {
-            x: max(16px, (parent.width - root.col-width) / 2 + 16px);
-            y: 292px;
-            width: 204px;
-            height: ticket-vl.preferred-height;
-            border-radius: Theme.radius-md;
-            background: Theme.bg-popup;
-            border-width: 1px;
-            border-color: Theme.border-default;
-            drop-shadow-blur: 12px;
-            drop-shadow-color: Theme.shadow-md;
-            ticket-vl := VerticalLayout {
-                padding: 4px;
-                for opt in ["Все заявки", "Мои заявки", "Заявки в работе"]: Rectangle {
-                    height: 34px;
-                    border-radius: Theme.radius-sm;
-                    background: ot2.has-hover ? Theme.bg-popup-hover : Theme.transparent-color;
-                    Text { x: 10px; text: opt; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
-                    ot2 := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.tickets-filter = opt;
-                            root.ticket-menu-open = false;
-                            root.tickets-filter-selected(opt);
                         }
                     }
                 }

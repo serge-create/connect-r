@@ -1,5 +1,6 @@
 import { Theme } from "../theme.slint";
 import { ToggleSwitch } from "toggle_switch.slint";
+import { SelectDropdown } from "select_dropdown.slint";
 
 export component TicketSortMenu inherits Rectangle {
     in property <string> search-text: "";
@@ -162,49 +163,38 @@ export component TicketFilterDialog inherits Rectangle {
             spacing: 10px;
             Text { text: "Фильтр заявок"; color: Theme.text-primary; font-size: Theme.font-lg; font-weight: 600; }
             HorizontalLayout {
-                height: 34px;
+                height: 36px;
                 alignment: space-between;
                 Text { text: "Статус"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; }
-                Rectangle {
-                    height: 32px; width: 176px; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border-default; background: Theme.bg-input;
-                    Text {
-                        x: 10px; width: parent.width - 30px; height: parent.height;
-                        text: root.filter-status-preset == 1 ? "Открытые" : (root.filter-status-preset == 2 ? "Закрытые" : "Все");
-                        color: Theme.text-link; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide;
-                    }
-                    Image {
-                        width: 10px; height: 10px; x: parent.width - 18px; y: 11px;
-                        source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
-                        image-fit: contain;
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => { root.filter-status-preset = Math.mod(root.filter-status-preset + 1, 3); }
+                VerticalLayout {
+                    alignment: center;
+                    SelectDropdown {
+                        width: 176px;
+                        height: 32px;
+                        options: ["Все", "Открытые", "Закрытые"];
+                        current-index <=> root.filter-status-preset;
+                        container-height: root.height;
                     }
                 }
             }
             HorizontalLayout {
-                height: 34px;
+                height: 36px;
                 alignment: space-between;
                 Text { text: "Приоритет"; color: Theme.text-secondary; font-size: Theme.font-sm; vertical-alignment: center; }
-                Rectangle {
-                    height: 32px; width: 176px; border-radius: Theme.radius-sm; border-width: 1px; border-color: Theme.border-default; background: Theme.bg-input;
-                    Text {
-                        x: 10px; width: parent.width - 30px; height: parent.height;
-                        text: root.filter-priority == "HIGH" ? "Высокий" : (root.filter-priority == "STANDARD" ? "Стандартный" : (root.filter-priority == "LOW" ? "Низкий" : "Все"));
-                        color: Theme.text-link; font-size: Theme.font-sm; vertical-alignment: center; overflow: elide;
-                    }
-                    Image {
-                        width: 10px; height: 10px; x: parent.width - 18px; y: 11px;
-                        source: Theme.dark-mode ? @image-url("../assets/ui/chevron-dark.png") : @image-url("../assets/ui/chevron-light.png");
-                        image-fit: contain;
-                    }
-                    TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            if root.filter-priority == "" { root.filter-priority = "HIGH"; }
-                            else if root.filter-priority == "HIGH" { root.filter-priority = "STANDARD"; }
-                            else if root.filter-priority == "STANDARD" { root.filter-priority = "LOW"; }
+                VerticalLayout {
+                    alignment: center;
+                    SelectDropdown {
+                        width: 176px;
+                        height: 32px;
+                        options: ["Все", "Высокий", "Стандартный", "Низкий"];
+                        current-index: root.filter-priority == "HIGH" ? 1
+                            : (root.filter-priority == "STANDARD" ? 2
+                            : (root.filter-priority == "LOW" ? 3 : 0));
+                        container-height: root.height;
+                        selected(idx) => {
+                            if idx == 1 { root.filter-priority = "HIGH"; }
+                            else if idx == 2 { root.filter-priority = "STANDARD"; }
+                            else if idx == 3 { root.filter-priority = "LOW"; }
                             else { root.filter-priority = ""; }
                         }
                     }

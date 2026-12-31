@@ -357,6 +357,31 @@ pub(crate) fn spawn_scene_driver(
                         w.invoke_storage_page_opened();
                     }));
                 }
+                "settings_dropdown_general" => {
+                    run_ui(Box::new(|w| {
+                        w.set_active_section(6);
+                        w.set_settings_page(1);
+                    }));
+                    std::thread::sleep(Duration::from_millis(250));
+                    run_ui(Box::new(|w| {
+                        w.invoke_scroll_settings_to(-320.0);
+                    }));
+                    std::thread::sleep(Duration::from_millis(200));
+                    run_ui(Box::new(|w| {
+                        w.invoke_open_settings_dropdown(3);
+                    }));
+                }
+                "settings_dropdown_storage" => {
+                    run_ui(Box::new(|w| {
+                        w.set_active_section(6);
+                        w.set_settings_page(5);
+                        w.invoke_storage_page_opened();
+                    }));
+                    std::thread::sleep(Duration::from_millis(250));
+                    run_ui(Box::new(|w| {
+                        w.invoke_open_settings_dropdown(5);
+                    }));
+                }
                 "settings_remote" => {
                     run_ui(Box::new(|w| {
                         w.set_active_section(6);

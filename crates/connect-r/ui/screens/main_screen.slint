@@ -221,7 +221,6 @@ export component MainScreen inherits Rectangle {
     // Settings
     in-out property <int> settings-page: 1;
     in-out property <int> theme-mode-idx: 1;
-    in-out property <bool> theme-menu-open: false;
     in-out property <int> light-scheme-idx: 1;
     in-out property <bool> sound-enabled: true;
     in-out property <bool> popup-notifications: true;
@@ -231,19 +230,15 @@ export component MainScreen inherits Rectangle {
     in-out property <bool> autostart-with-os: false;
     in-out property <bool> start-minimized: false;
     in-out property <int> auto-away-idx: 0;
-    in-out property <bool> auto-away-menu-open: false;
     in-out property <bool> away-on-screen-lock: false;
     in-out property <bool> logging-enabled: true;
     in property <string> logs-dir-display: "";
     in property <bool> has-provided-lines: false;
     in-out property <int> clients-period-idx: 2;
-    in-out property <bool> clients-period-menu-open: false;
     in-out property <int> birthday-notify-idx: 4;
-    in-out property <bool> birthday-notify-menu-open: false;
     in property <bool> downloads-custom-mode: false;
     in property <string> downloads-dir-display: "";
     in-out property <int> auto-download-size-idx: 1;
-    in-out property <bool> auto-download-size-menu-open: false;
     in-out property <bool> auto-download-line: true;
     in-out property <bool> auto-download-ticket: true;
     in-out property <bool> auto-download-personal: true;
@@ -252,6 +247,10 @@ export component MainScreen inherits Rectangle {
     in property <bool> cache-busy: false;
     in-out property <string> settings-search-text: "";
     in property <SettingsSearchState> settings-search-state;
+    property <int> settings-dropdown-target: 0;
+    property <int> settings-dropdown-seq: 0;
+    property <length> settings-qa-scroll-y: 0px;
+    property <int> settings-qa-scroll-seq: 0;
     in property <bool> devices-from-cache: false;
     in property <string> current-device-name: "";
     in property <string> current-device-subtitle: "";
@@ -457,6 +456,14 @@ export component MainScreen inherits Rectangle {
     public function scroll-min-y() -> length { return min(0px, msg-list.height - msg-list.content-height); }
     public function focus-lightbox() { viewer-overlay.focus-keys(); }
     public function focus-keys() { global-keys.focus(); }
+    public function open-settings-dropdown(target: int) {
+        root.settings-dropdown-target = target;
+        root.settings-dropdown-seq += 1;
+    }
+    public function scroll-settings-to(y: length) {
+        root.settings-qa-scroll-y = y;
+        root.settings-qa-scroll-seq += 1;
+    }
 
     public function try-open-hovered-msg-ctx-menu(px: length, py: length) -> bool {
         if root.hovered-msg-id == "" || root.active-chat-key == "" {
@@ -491,11 +498,6 @@ export component MainScreen inherits Rectangle {
     changed active-section => {
         root.create-group-open = false;
         root.forward-picker-open = false;
-        root.theme-menu-open = false;
-        root.auto-away-menu-open = false;
-        root.clients-period-menu-open = false;
-        root.birthday-notify-menu-open = false;
-        root.auto-download-size-menu-open = false;
         global-keys.focus();
     }
 
@@ -623,11 +625,6 @@ export component MainScreen inherits Rectangle {
                 if root.device-confirm-open { root.cancel-terminate-devices(); global-keys.focus(); return accept; }
                 if root.qr-dialog-open { root.qr-dialog-open = false; global-keys.focus(); return accept; }
                 if root.check-hosts-open { root.check-hosts-open = false; global-keys.focus(); return accept; }
-                if root.theme-menu-open { root.theme-menu-open = false; return accept; }
-                if root.auto-away-menu-open { root.auto-away-menu-open = false; return accept; }
-                if root.clients-period-menu-open { root.clients-period-menu-open = false; return accept; }
-                if root.birthday-notify-menu-open { root.birthday-notify-menu-open = false; return accept; }
-                if root.auto-download-size-menu-open { root.auto-download-size-menu-open = false; return accept; }
                 if root.active-section == 6 && root.settings-search-text != "" {
                     root.settings-search-text = "";
                     root.settings-search-changed("");
@@ -859,7 +856,6 @@ export component MainScreen inherits Rectangle {
                 prof-phone: root.user-phone;
                 prof-birthday: root.user-birthday;
                 theme-mode-idx <=> root.theme-mode-idx;
-                theme-menu-open <=> root.theme-menu-open;
                 light-scheme-idx <=> root.light-scheme-idx;
                 sound-enabled <=> root.sound-enabled;
                 popup-notifications <=> root.popup-notifications;
@@ -869,25 +865,25 @@ export component MainScreen inherits Rectangle {
                 autostart-with-os <=> root.autostart-with-os;
                 start-minimized <=> root.start-minimized;
                 auto-away-idx <=> root.auto-away-idx;
-                auto-away-menu-open <=> root.auto-away-menu-open;
                 away-on-screen-lock <=> root.away-on-screen-lock;
                 logging-enabled <=> root.logging-enabled;
                 logs-dir-display: root.logs-dir-display;
                 has-provided-lines: root.has-provided-lines;
                 clients-period-idx <=> root.clients-period-idx;
-                clients-period-menu-open <=> root.clients-period-menu-open;
                 birthday-notify-idx <=> root.birthday-notify-idx;
-                birthday-notify-menu-open <=> root.birthday-notify-menu-open;
                 downloads-custom-mode: root.downloads-custom-mode;
                 downloads-dir-display: root.downloads-dir-display;
                 auto-download-size-idx <=> root.auto-download-size-idx;
-                auto-download-size-menu-open <=> root.auto-download-size-menu-open;
                 auto-download-line <=> root.auto-download-line;
                 auto-download-ticket <=> root.auto-download-ticket;
                 auto-download-personal <=> root.auto-download-personal;
                 auto-download-group <=> root.auto-download-group;
                 cache-size-label: root.cache-size-label;
                 cache-busy: root.cache-busy;
+                dropdown-open-target: root.settings-dropdown-target;
+                dropdown-open-seq: root.settings-dropdown-seq;
+                qa-scroll-y: root.settings-qa-scroll-y;
+                qa-scroll-seq: root.settings-qa-scroll-seq;
                 search-text <=> root.settings-search-text;
                 search-focus-seq: root.settings-search-focus-seq;
                 search-state: root.settings-search-state;

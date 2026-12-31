@@ -245,7 +245,6 @@ export component MainWindow inherits Window {
     // Settings
     in-out property <int> settings-page: 1;
     in-out property <int> theme-mode-idx: 1;
-    in-out property <bool> theme-menu-open: false;
     in-out property <int> light-scheme-idx: 1;
     in-out property <bool> sound-enabled: true;
     in-out property <bool> popup-notifications: true;
@@ -255,19 +254,15 @@ export component MainWindow inherits Window {
     in-out property <bool> autostart-with-os: false;
     in-out property <bool> start-minimized: false;
     in-out property <int> auto-away-idx: 0;
-    in-out property <bool> auto-away-menu-open: false;
     in-out property <bool> away-on-screen-lock: false;
     in-out property <bool> logging-enabled: true;
     in property <string> logs-dir-display: "";
     in property <bool> has-provided-lines: false;
     in-out property <int> clients-period-idx: 2;
-    in-out property <bool> clients-period-menu-open: false;
     in-out property <int> birthday-notify-idx: 4;
-    in-out property <bool> birthday-notify-menu-open: false;
     in property <bool> downloads-custom-mode: false;
     in property <string> downloads-dir-display: "";
     in-out property <int> auto-download-size-idx: 1;
-    in-out property <bool> auto-download-size-menu-open: false;
     in-out property <bool> auto-download-line: true;
     in-out property <bool> auto-download-ticket: true;
     in-out property <bool> auto-download-personal: true;
@@ -450,6 +445,8 @@ export component MainWindow inherits Window {
     public function set-scroll-y(y: length) { main.set-scroll-y(y); }
     public function scroll-min-y() -> length { return main.scroll-min-y(); }
     public function focus-lightbox() { main.focus-lightbox(); }
+    public function open-settings-dropdown(target: int) { main.open-settings-dropdown(target); }
+    public function scroll-settings-to(y: length) { main.scroll-settings-to(y); }
     public function focus-keys() {
         if root.screen == 1 {
             main.focus-keys();
@@ -701,7 +698,6 @@ export component MainWindow inherits Window {
         ticket-create-validation-error <=> root.ticket-create-validation-error;
         settings-page <=> root.settings-page;
         theme-mode-idx <=> root.theme-mode-idx;
-        theme-menu-open <=> root.theme-menu-open;
         light-scheme-idx <=> root.light-scheme-idx;
         sound-enabled <=> root.sound-enabled;
         popup-notifications <=> root.popup-notifications;
@@ -711,19 +707,15 @@ export component MainWindow inherits Window {
         autostart-with-os <=> root.autostart-with-os;
         start-minimized <=> root.start-minimized;
         auto-away-idx <=> root.auto-away-idx;
-        auto-away-menu-open <=> root.auto-away-menu-open;
         away-on-screen-lock <=> root.away-on-screen-lock;
         logging-enabled <=> root.logging-enabled;
         logs-dir-display: root.logs-dir-display;
         has-provided-lines: root.has-provided-lines;
         clients-period-idx <=> root.clients-period-idx;
-        clients-period-menu-open <=> root.clients-period-menu-open;
         birthday-notify-idx <=> root.birthday-notify-idx;
-        birthday-notify-menu-open <=> root.birthday-notify-menu-open;
         downloads-custom-mode: root.downloads-custom-mode;
         downloads-dir-display: root.downloads-dir-display;
         auto-download-size-idx <=> root.auto-download-size-idx;
-        auto-download-size-menu-open <=> root.auto-download-size-menu-open;
         auto-download-line <=> root.auto-download-line;
         auto-download-ticket <=> root.auto-download-ticket;
         auto-download-personal <=> root.auto-download-personal;
