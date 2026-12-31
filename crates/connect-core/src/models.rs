@@ -8,6 +8,80 @@ where
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
+fn default_true() -> bool {
+    true
+}
+
+fn null_as_true<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Ok(Option::<bool>::deserialize(deserializer)?.unwrap_or(true))
+}
+
+/// Normalizes a raw `yyyy-MM-dd` (or ISO) birthday string from the API,
+/// returning `None` for empty strings and 1C-Connect sentinel dates
+/// (`0001-01-01*`, `0000-00-00*`).
+pub fn normalize_birthday_opt(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with("0001-01-01")
+        || trimmed.starts_with("0000-00-00")
+    {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+/// Returns `true` when `birthday` (`yyyy-MM-dd`) falls within `[0..=window_days]`
+/// calendar days from `today` (inclusive), handling Dec -> Jan year rollover and
+/// leap-day (`02-29`) safely. `window_days == 0` disables birthday matching.
+pub fn is_birthday_within_days(
+    birthday: &str,
+    today: chrono::NaiveDate,
+    window_days: u32,
+) -> bool {
+    use chrono::Datelike;
+
+    if window_days == 0 {
+        return false;
+    }
+    let Some(clean) = normalize_birthday_opt(birthday) else {
+        return false;
+    };
+    let date_part = clean.split('T').next().unwrap_or(&clean).trim();
+    let Ok(parsed) = chrono::NaiveDate::parse_from_str(date_part, "%Y-%m-%d") else {
+        return false;
+    };
+    let month = parsed.month();
+    let day = parsed.day();
+
+    let birthday_in_year = |year: i32| -> Option<chrono::NaiveDate> {
+        chrono::NaiveDate::from_ymd_opt(year, month, day).or_else(|| {
+            if month == 2 && day == 29 {
+                chrono::NaiveDate::from_ymd_opt(year, 2, 28)
+            } else {
+                None
+            }
+        })
+    };
+
+    let Some(this_year) = birthday_in_year(today.year()) else {
+        return false;
+    };
+    let upcoming = if this_year >= today {
+        this_year
+    } else {
+        let Some(next_year) = birthday_in_year(today.year() + 1) else {
+            return false;
+        };
+        next_year
+    };
+    let days_until = (upcoming - today).num_days();
+    (0..=i64::from(window_days)).contains(&days_until)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueryDirection {
     Previous,
@@ -709,6 +783,16 @@ pub struct ConferenceMemberResponse {
     pub permission_level: i32,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConferenceOptionsPayload {
+    pub notifications_enabled: bool,
+    pub allow_view_full_history: Option<bool>,
+    pub allow_add_members_by_members: Option<bool>,
+    pub access_by_public_link: Option<bool>,
+    pub public_conference_id: Option<String>,
+    pub public_link: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ConferenceResponseV2 {
     #[serde(default)]
@@ -731,6 +815,8 @@ pub struct ConferenceResponseV2 {
     pub pinned_position: Option<i32>,
     #[serde(default)]
     pub xmpp_domain: String,
+    #[serde(default = "default_true", deserialize_with = "null_as_true")]
+    pub notifications_enabled: bool,
 }
 
 impl ConferenceResponseV2 {
@@ -924,6 +1010,10 @@ pub struct ChatSummary {
     pub pinned_position: Option<i32>,
     #[serde(default)]
     pub xmpp_domain: Option<String>,
+    #[serde(default = "default_true")]
+    pub notifications_enabled: bool,
+    #[serde(default)]
+    pub birthday: Option<String>,
 }
 
 impl ChatSummary {
@@ -1009,24 +1099,37 @@ impl ChatMessage {
     }
 
     pub fn is_audio_attachment(&self) -> bool {
-        if let Some(name) = self.file_name.as_deref() {
-            if is_dangerous_extension(std::path::Path::new(name)) {
-                return false;
-            }
-            let normalized = name.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
-            let ext = normalized
-                .rsplit_once('.')
-                .map(|(_, e)| e.to_ascii_lowercase())
-                .unwrap_or_default();
-            if matches!(
-                ext.as_str(),
-                "ogg" | "opus" | "mp3" | "wav" | "m4a" | "aac" | "amr" | "oga" | "webm"
-            ) {
-                return true;
-            }
+        match self
+            .file_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            Some(name) => is_allowed_audio_extension(name),
+            None => self.audio_duration.is_some(),
         }
-        self.audio_duration.is_some()
     }
+}
+
+/// Returns `true` iff `file_name` ends with a strictly allowed audio extension
+/// (`ogg`, `opus`, `mp3`, `wav`, `m4a`, `aac`, `oga`, `flac`) after stripping
+/// Unicode BiDi/control characters and trailing whitespace/dots.
+pub fn is_allowed_audio_extension(file_name: &str) -> bool {
+    if is_dangerous_extension(std::path::Path::new(file_name)) {
+        return false;
+    }
+    let stripped: String = file_name
+        .chars()
+        .filter(|&c| !is_bidi_control(c) && !c.is_control())
+        .collect();
+    let normalized = stripped.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+    let Some((_, ext)) = normalized.rsplit_once('.') else {
+        return false;
+    };
+    matches!(
+        ext.to_ascii_lowercase().as_str(),
+        "ogg" | "opus" | "mp3" | "wav" | "m4a" | "aac" | "oga" | "flac"
+    )
 }
 
 /// Returns `true` for Unicode bidirectional override/isolate/mark control characters
@@ -1071,17 +1174,31 @@ pub fn is_dangerous_extension(path: &std::path::Path) -> bool {
             | "psm1"
             | "psd1"
             | "psc1"
+            | "ps1xml"
+            | "cdxml"
+            | "msh"
+            | "msh1"
+            | "msh2"
+            | "mshxml"
+            | "msh1xml"
+            | "msh2xml"
+            | "vb"
             | "vbs"
             | "vbe"
             | "js"
             | "jse"
+            | "ws"
             | "wsf"
             | "wsh"
+            | "wsc"
+            | "sct"
             | "msi"
             | "msp"
             | "mst"
+            | "msu"
             | "msix"
             | "appx"
+            | "appinstaller"
             | "scr"
             | "pif"
             | "cpl"
@@ -1089,6 +1206,7 @@ pub fn is_dangerous_extension(path: &std::path::Path) -> bool {
             | "reg"
             | "lnk"
             | "url"
+            | "website"
             | "scf"
             | "chm"
             | "msc"
@@ -1101,6 +1219,7 @@ pub fn is_dangerous_extension(path: &std::path::Path) -> bool {
             | "ocx"
             | "application"
             | "appref-ms"
+            | "xbap"
             | "iso"
             | "img"
             | "vhd"
@@ -1109,6 +1228,29 @@ pub fn is_dangerous_extension(path: &std::path::Path) -> bool {
             | "library-ms"
             | "search-ms"
             | "settingcontent-ms"
+            | "rdp"
+            | "xll"
+            | "wll"
+            | "docm"
+            | "xlsm"
+            | "pptm"
+            | "dotm"
+            | "xltm"
+            | "potm"
+            | "xlam"
+            | "ppam"
+            | "ppsm"
+            | "one"
+            | "iqy"
+            | "slk"
+            | "mht"
+            | "mhtml"
+            | "shs"
+            | "shb"
+            | "job"
+            | "mof"
+            | "epf"
+            | "erf"
             | "py"
             | "pyw"
             | "sh"

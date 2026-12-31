@@ -27,6 +27,50 @@ impl WorkerState {
         }
     }
 
+    pub(super) async fn cmd_set_conference_notifications(
+        &mut self,
+        chat_id: String,
+        enabled: bool,
+    ) {
+        let trimmed = chat_id.trim();
+        let conf_id = trimmed.strip_prefix("conf:").unwrap_or(trimmed);
+        if conf_id.is_empty() {
+            return;
+        }
+        let chat_key = format!("conf:{conf_id}");
+        match self
+            .service
+            .set_conference_notifications(conf_id, enabled)
+            .await
+        {
+            Ok(effective) => {
+                if let Some(chat) = self.all_chats.iter_mut().find(|c| c.chat_key == chat_key) {
+                    chat.notifications_enabled = effective;
+                }
+                self.emit_single_chat_update(&chat_key);
+                if self.active_chat_key.as_deref() == Some(chat_key.as_str()) {
+                    self.emit_active_header();
+                }
+            }
+            Err(err) if err.is_auth_failure() => {
+                self.handle_auth_failure(err).await;
+            }
+            Err(err) => {
+                if self.active_chat_key.as_deref() == Some(chat_key.as_str()) {
+                    self.emit_active_header();
+                }
+                (self.sink)(AppEvent::ErrorToast(err.user_message_ru()));
+            }
+        }
+    }
+
+    pub(super) async fn cmd_set_clients_period_days(&mut self, days: u32) {
+        let _ = self.service.set_clients_period_days(days);
+        if !self.own_agent_id.is_empty() {
+            self.cmd_refresh_chats().await;
+        }
+    }
+
 
     fn collect_provided_lines(&self) -> Vec<(String, String, Option<String>)> {
         let mut seen: HashSet<String> = HashSet::new();
@@ -72,6 +116,7 @@ impl WorkerState {
             (self.sink)(AppEvent::ClientLinesUpdated {
                 lines: Vec::new(),
                 selected_line_name: String::new(),
+                has_provided_lines: false,
             });
             return;
         }
@@ -113,9 +158,11 @@ impl WorkerState {
             })
             .collect();
 
+        let has_provided_lines = !lines.is_empty();
         (self.sink)(AppEvent::ClientLinesUpdated {
             lines,
             selected_line_name,
+            has_provided_lines,
         });
     }
 
@@ -245,6 +292,7 @@ impl WorkerState {
             avatar_letter: crate::format::avatar_letter(&chat.title),
             avatar_color_idx: crate::format::color_index_for_name(&chat.title),
             is_group,
+            notifications_enabled: chat.notifications_enabled,
             presence: pres,
             typing_text,
         });

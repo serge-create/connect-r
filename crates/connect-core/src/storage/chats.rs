@@ -20,10 +20,12 @@ impl LocalStore {
                         last_message_author_id, last_message_author_name,
                         last_message_is_outgoing, last_message_read_time,
                         last_read_message_id, last_message_type, last_message_raw,
-                        member_count, unread_count, pinned_position, xmpp_domain
+                        member_count, unread_count, pinned_position, xmpp_domain,
+                        notifications_enabled, birthday
                      ) VALUES (
                         ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11,
-                        ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22
+                        ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22,
+                        ?23, ?24
                      )
                      ON CONFLICT(chat_key) DO UPDATE SET
                         kind = excluded.kind,
@@ -46,7 +48,9 @@ impl LocalStore {
                         member_count = COALESCE(excluded.member_count, chats.member_count),
                         unread_count = excluded.unread_count,
                         pinned_position = excluded.pinned_position,
-                        xmpp_domain = COALESCE(excluded.xmpp_domain, chats.xmpp_domain)",
+                        xmpp_domain = COALESCE(excluded.xmpp_domain, chats.xmpp_domain),
+                        notifications_enabled = excluded.notifications_enabled,
+                        birthday = excluded.birthday",
                 )
                 .map_err(|e| ConnectError::Storage(e.to_string()))?;
 
@@ -74,6 +78,8 @@ impl LocalStore {
                     chat.unread_count,
                     chat.pinned_position,
                     chat.xmpp_domain,
+                    if chat.notifications_enabled { 1i32 } else { 0i32 },
+                    chat.birthday,
                 ])
                 .map_err(|e| ConnectError::Storage(e.to_string()))?;
             }
@@ -91,7 +97,8 @@ impl LocalStore {
                         last_message_author_id, last_message_author_name,
                         last_message_is_outgoing, last_message_read_time,
                         last_read_message_id, last_message_type, last_message_raw,
-                        member_count, unread_count, pinned_position, xmpp_domain
+                        member_count, unread_count, pinned_position, xmpp_domain,
+                        notifications_enabled, birthday
                  FROM chats
                  ORDER BY
                     CASE WHEN pinned_position IS NULL THEN 1 ELSE 0 END ASC,
@@ -127,6 +134,8 @@ impl LocalStore {
                     unread_count: row.get(19)?,
                     pinned_position: row.get(20)?,
                     xmpp_domain: row.get(21)?,
+                    notifications_enabled: row.get::<_, i32>(22)? != 0,
+                    birthday: row.get(23)?,
                 })
             })
             .map_err(|e| ConnectError::Storage(e.to_string()))?;
@@ -152,6 +161,20 @@ impl LocalStore {
             .execute(
                 "UPDATE chats SET unread_count = 0 WHERE chat_key = ?1",
                 params![chat_key],
+            )
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn update_chat_notifications_enabled(
+        &self,
+        chat_key: &str,
+        enabled: bool,
+    ) -> Result<(), ConnectError> {
+        self.conn
+            .execute(
+                "UPDATE chats SET notifications_enabled = ?2 WHERE chat_key = ?1",
+                params![chat_key, if enabled { 1i32 } else { 0i32 }],
             )
             .map_err(|e| ConnectError::Storage(e.to_string()))?;
         Ok(())
@@ -271,6 +294,29 @@ impl LocalStore {
             )
             .map_err(|e| ConnectError::Storage(e.to_string()))?;
         Ok(())
+    }
+
+    pub fn load_chat_xmpp_domain(&self, chat_key: &str) -> Result<Option<String>, ConnectError> {
+        let raw: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT xmpp_domain FROM chats WHERE chat_key = ?1",
+                params![chat_key],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        Ok(raw
+            .flatten()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()))
+    }
+
+    pub fn find_peer_xmpp_domain(&self, peer_id: &str) -> Result<Option<String>, ConnectError> {
+        if let Some(chat_key) = self.find_chat_key_for_peer(peer_id)? {
+            return self.load_chat_xmpp_domain(&chat_key);
+        }
+        Ok(None)
     }
 
     pub fn find_chat_key_for_peer(&self, peer_id: &str) -> Result<Option<String>, ConnectError> {

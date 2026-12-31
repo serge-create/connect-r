@@ -77,10 +77,88 @@ pub fn encode_auth_info_for_jid(config: &XmppConfig, full_jid: &str, stanza_id: 
 }
 
 pub fn encode_presence(stanza_id: &str, status_value: i32, app_version: &str) -> String {
+    encode_presence_with_auto(stanza_id, status_value, app_version, false)
+}
+
+pub fn encode_presence_with_auto(
+    stanza_id: &str,
+    status_value: i32,
+    app_version: &str,
+    is_auto: bool,
+) -> String {
+    let auto_str = if is_auto { "true" } else { "false" };
     format!(
-        r#"<presence type="available" id="{}"><x xmlns="{NS_CLIENT}" value="{status_value}" version="{}" app_type="{APP_TYPE_WINDOWS}" auto="false" call="0" need_sync="1" can_accept_call="0" can_accept_rda="0"/></presence>"#,
+        r#"<presence type="available" id="{}"><x xmlns="{NS_CLIENT}" value="{status_value}" version="{}" app_type="{APP_TYPE_WINDOWS}" auto="{auto_str}" call="0" need_sync="1" can_accept_call="0" can_accept_rda="0"/></presence>"#,
         xml_escape(stanza_id),
         xml_escape(app_version),
+    )
+}
+
+pub fn encode_conference_set_options(
+    conf_jid: &str,
+    stanza_id: &str,
+    agent_id: &str,
+    conference_id: &str,
+    notifications_enabled: bool,
+) -> String {
+    let opts = crate::models::ConferenceOptionsPayload {
+        notifications_enabled,
+        ..Default::default()
+    };
+    encode_conference_set_options_full(conf_jid, stanza_id, agent_id, conference_id, &opts)
+}
+
+pub fn encode_conference_set_options_full(
+    conf_jid: &str,
+    stanza_id: &str,
+    agent_id: &str,
+    conference_id: &str,
+    opts: &crate::models::ConferenceOptionsPayload,
+) -> String {
+    let ts_ms = Utc::now().timestamp_millis();
+    let uid = Uuid::new_v4().to_string();
+    let enabled_str = if opts.notifications_enabled {
+        "true"
+    } else {
+        "false"
+    };
+    let mut extras = String::new();
+    if let Some(v) = opts.allow_view_full_history {
+        extras.push_str(&format!(
+            "<allow_view_full_history>{}</allow_view_full_history>",
+            if v { "1" } else { "0" }
+        ));
+    }
+    if let Some(v) = opts.allow_add_members_by_members {
+        extras.push_str(&format!(
+            "<allow_add_members_by_members>{}</allow_add_members_by_members>",
+            if v { "1" } else { "0" }
+        ));
+    }
+    if let Some(v) = opts.access_by_public_link {
+        extras.push_str(&format!(
+            "<access_by_public_link>{}</access_by_public_link>",
+            if v { "1" } else { "0" }
+        ));
+    }
+    if let Some(ref id) = opts.public_conference_id {
+        extras.push_str(&format!(
+            "<public_conference_id>{}</public_conference_id>",
+            xml_escape(id)
+        ));
+    }
+    if let Some(ref link) = opts.public_link {
+        extras.push_str(&format!(
+            "<public_link>{}</public_link>",
+            xml_escape(link)
+        ));
+    }
+    format!(
+        r#"<message type="groupchat" to="{}" id="{}"><buhphone xmlns="{NS_CLIENT}" type="conference" subtype="set_options" timestamp="{ts_ms}"><uid>{uid}</uid><agent_id>{}</agent_id><conference_id>{}</conference_id>{extras}<notifications_enabled>{enabled_str}</notifications_enabled></buhphone></message>"#,
+        xml_escape(conf_jid),
+        xml_escape(stanza_id),
+        xml_escape(agent_id),
+        xml_escape(conference_id),
     )
 }
 

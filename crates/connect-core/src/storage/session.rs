@@ -2,8 +2,9 @@ use std::collections::HashMap;
 
 use rusqlite::{params, OptionalExtension};
 
+use crate::diagnostics::HostCheckTarget;
 use crate::error::ConnectError;
-use crate::models::{SessionState, SupportLineSummary};
+use crate::models::{ActiveSessionResponse, SessionState, SupportLineSummary};
 
 use super::LocalStore;
 
@@ -149,6 +150,95 @@ impl LocalStore {
         Ok(())
     }
 
+    pub fn save_session_endpoints(&self, endpoints: &[HostCheckTarget]) -> Result<(), ConnectError> {
+        let json = serde_json::to_string(endpoints)
+            .map_err(|e| ConnectError::Storage(format!("serialize session_endpoints: {e}")))?;
+        self.conn
+            .execute(
+                "UPDATE session SET session_endpoints_json = ?1 WHERE id = 1",
+                params![json],
+            )
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn load_session_endpoints(&self) -> Result<Vec<HostCheckTarget>, ConnectError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT session_endpoints_json FROM session WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        let Some(json) = raw else {
+            return Ok(Vec::new());
+        };
+        if json.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(serde_json::from_str::<Vec<HostCheckTarget>>(&json).unwrap_or_default())
+    }
+
+    /// Persists the latest active sessions list for offline display fallback.
+    /// Live bearer tokens are ALWAYS stripped before writing to SQLite so no
+    /// session credentials are stored in plaintext.
+    pub fn save_cached_active_sessions(
+        &self,
+        sessions: &[ActiveSessionResponse],
+    ) -> Result<(), ConnectError> {
+        let sanitized: Vec<ActiveSessionResponse> = sessions
+            .iter()
+            .map(|s| ActiveSessionResponse {
+                token: String::new(),
+                session_id: s.session_id.clone(),
+                end_at: s.end_at.clone(),
+                device_name: s.device_name.clone(),
+                location_name: s.location_name.clone(),
+                app_type: s.app_type,
+            })
+            .collect();
+        let json = serde_json::to_string(&sanitized)
+            .map_err(|e| ConnectError::Storage(format!("serialize active_sessions: {e}")))?;
+        self.conn
+            .execute(
+                "UPDATE session SET active_sessions_json = ?1 WHERE id = 1",
+                params![json],
+            )
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    pub fn load_cached_active_sessions(&self) -> Result<Vec<ActiveSessionResponse>, ConnectError> {
+        let raw: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT active_sessions_json FROM session WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        let Some(json) = raw else {
+            return Ok(Vec::new());
+        };
+        if json.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(serde_json::from_str::<Vec<ActiveSessionResponse>>(&json).unwrap_or_default())
+    }
+
+    pub fn clear_cached_active_sessions(&self) -> Result<(), ConnectError> {
+        self.conn
+            .execute(
+                "UPDATE session SET active_sessions_json = '[]' WHERE id = 1",
+                [],
+            )
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
     pub fn clear_session(&self) -> Result<(), ConnectError> {
         self.conn
             .execute("DELETE FROM session", [])
@@ -172,7 +262,15 @@ impl LocalStore {
                  DELETE FROM ticket_history;
                  DELETE FROM ticket_files;",
             )
-            .map_err(|e| ConnectError::Storage(e.to_string()))
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        // Flush and truncate WAL, compact database via VACUUM so deleted rows
+        // cannot remain in freelist pages or the -wal file on disk.
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        self.conn
+            .execute_batch("VACUUM;")
+            .map_err(|e| ConnectError::Storage(format!("vacuum: {e}")))?;
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        Ok(())
     }
 
     pub fn upsert_agents(&mut self, agents: &[(String, String)]) -> Result<(), ConnectError> {
@@ -225,6 +323,46 @@ impl LocalStore {
                         .map(str::trim)
                         .filter(|s| !s.is_empty());
                     stmt.execute(params![id, name, clean_avatar])
+                        .map_err(|e| ConnectError::Storage(e.to_string()))?;
+                }
+            }
+        }
+        tx.commit()
+            .map_err(|e| ConnectError::Storage(e.to_string()))
+    }
+
+    pub fn upsert_agents_with_meta(
+        &mut self,
+        agents: &[(String, String, Option<String>, Option<String>)],
+    ) -> Result<(), ConnectError> {
+        if agents.is_empty() {
+            return Ok(());
+        }
+        let tx = self
+            .conn
+            .transaction()
+            .map_err(|e| ConnectError::Storage(e.to_string()))?;
+        {
+            let mut stmt = tx
+                .prepare(
+                    "INSERT INTO agents (id, display_name, avatar_url, birthday) VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(id) DO UPDATE SET
+                        display_name = CASE WHEN excluded.display_name <> '' THEN excluded.display_name ELSE agents.display_name END,
+                        avatar_url = COALESCE(excluded.avatar_url, agents.avatar_url),
+                        birthday = COALESCE(excluded.birthday, agents.birthday)",
+                )
+                .map_err(|e| ConnectError::Storage(e.to_string()))?;
+            for (id, name, avatar_url, birthday) in agents {
+                if !id.is_empty() && !name.is_empty() {
+                    let clean_avatar = avatar_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    let clean_birthday = birthday
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty());
+                    stmt.execute(params![id, name, clean_avatar, clean_birthday])
                         .map_err(|e| ConnectError::Storage(e.to_string()))?;
                 }
             }

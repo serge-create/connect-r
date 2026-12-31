@@ -18,11 +18,12 @@ use crate::USER_AGENT;
 
 use super::dispatch::dispatch_message;
 use super::{
-    build_digest_md5_sasl_payload, encode_auth_info_for_jid, encode_bind_iq, encode_close,
+    build_digest_md5_first_response, encode_auth_info_for_jid, encode_bind_iq, encode_close,
     encode_open, encode_ping_iq, encode_pong_iq, encode_presence, encode_replica_p2p_ext,
     encode_sasl_auth_digest_md5, encode_sasl_response, encode_session_iq, parse_jid_localpart,
-    parse_jid_resource, parse_stanza_frame, xmpp_timestamp_to_iso, RealtimeEvent,
-    SaslChallengeAction, SessionCloseReason, XmppCommand, XmppConfig, XmppStanza, XmppTimings,
+    parse_jid_resource, parse_stanza_frame, verify_digest_md5_rspauth, xmpp_timestamp_to_iso,
+    DigestMd5PendingAuth, RealtimeEvent, SessionCloseReason, XmppCommand, XmppConfig, XmppStanza,
+    XmppTimings,
 };
 
 fn fail_xmpp_command(cmd: XmppCommand, msg: &str) {
@@ -47,15 +48,8 @@ fn drain_cmd_rx(cmd_rx: &mut UnboundedReceiver<XmppCommand>, msg: &str) {
     }
 }
 
-fn normalize_ws_connect_url(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Some(rest) = trimmed.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if let Some(rest) = trimmed.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else {
-        trimmed.to_string()
-    }
+fn normalize_ws_connect_url(raw: &str) -> Result<String, ConnectError> {
+    crate::api::normalize_ws_connect_url(raw)
 }
 
 fn map_stream_error(condition: &str, text: Option<&str>) -> Option<SessionCloseReason> {
@@ -107,8 +101,9 @@ pub fn reconnect_delay_with_jitter(base_secs: u64, seed: u64) -> Duration {
 
 enum HandshakeState {
     InitialFeatures,
-    SaslChallenge,
-    SaslSuccess,
+    SaslFirstChallenge,
+    SaslVerifyRspAuth { pending: DigestMd5PendingAuth },
+    SaslAwaitSuccess,
     PostAuthFeatures,
     BindResult { id: String },
     SessionResult { id: String },
@@ -138,7 +133,15 @@ async fn run_single_session(
     reached_ready: &mut bool,
 ) -> SessionOutcome {
     drain_cmd_rx(cmd_rx, "XMPP ещё не подключён");
-    let ws_url = normalize_ws_connect_url(&config.url);
+    let ws_url = match normalize_ws_connect_url(&config.url) {
+        Ok(u) => u,
+        Err(e) => {
+            let _ = events.send(RealtimeEvent::SessionClosed {
+                reason: SessionCloseReason::AuthFailed(e.to_string()),
+            });
+            return SessionOutcome::Stop;
+        }
+    };
     let mut request = match ws_url.into_client_request() {
         Ok(req) => req,
         Err(e) => return SessionOutcome::Reconnect(Some(format!("invalid ws url: {e}"))),
@@ -220,6 +223,13 @@ async fn run_single_session(
                 }
                 XmppStanza::StreamError { condition, text } => {
                     if let Some(reason) = map_stream_error(&condition, text.as_deref()) {
+                        if reason.requires_logout() {
+                            let svc = service.clone();
+                            let _ = tokio::task::spawn_blocking(move || {
+                                let _ = svc.clear_local_session_and_cache();
+                            })
+                            .await;
+                        }
                         let _ = events.send(RealtimeEvent::SessionClosed { reason });
                         return SessionOutcome::Stop;
                     }
@@ -253,7 +263,7 @@ async fn run_single_session(
                         if let Err(e) = send_xml(&mut ws_tx, encode_sasl_auth_digest_md5()).await {
                             return SessionOutcome::Reconnect(Some(e));
                         }
-                        state = HandshakeState::SaslChallenge;
+                        state = HandshakeState::SaslFirstChallenge;
                     }
                     HandshakeState::PostAuthFeatures => {
                         pending_session_iq = has_session;
@@ -287,53 +297,80 @@ async fn run_single_session(
                     }
                     _ => {}
                 },
-                XmppStanza::SaslChallenge(challenge_b64) => {
-                    if !matches!(
-                        state,
-                        HandshakeState::SaslChallenge | HandshakeState::SaslSuccess
-                    ) {
-                        continue;
+                XmppStanza::SaslChallenge(challenge_b64) => match &state {
+                    HandshakeState::SaslFirstChallenge => {
+                        let cnonce = Uuid::new_v4().as_simple().to_string();
+                        match build_digest_md5_first_response(
+                            &config.username,
+                            &config.password,
+                            &config.domain,
+                            &challenge_b64,
+                            &cnonce,
+                        ) {
+                            Ok((payload_b64, pending)) => {
+                                if let Err(e) = send_xml(
+                                    &mut ws_tx,
+                                    encode_sasl_response(Some(&payload_b64)),
+                                )
+                                .await
+                                {
+                                    return SessionOutcome::Reconnect(Some(e));
+                                }
+                                state = HandshakeState::SaslVerifyRspAuth { pending };
+                            }
+                            Err(e) => {
+                                let _ = events.send(RealtimeEvent::SessionClosed {
+                                    reason: SessionCloseReason::AuthFailed(e.to_string()),
+                                });
+                                return SessionOutcome::Stop;
+                            }
+                        }
                     }
-                    let cnonce = Uuid::new_v4().as_simple().to_string();
-                    match build_digest_md5_sasl_payload(
-                        &config.username,
-                        &config.password,
-                        &config.domain,
-                        &challenge_b64,
-                        &cnonce,
-                    ) {
-                        Ok(SaslChallengeAction::Response(payload_b64)) => {
-                            if let Err(e) =
-                                send_xml(&mut ws_tx, encode_sasl_response(Some(&payload_b64))).await
-                            {
-                                return SessionOutcome::Reconnect(Some(e));
-                            }
-                            state = HandshakeState::SaslSuccess;
-                        }
-                        Ok(SaslChallengeAction::EmptyResponse) => {
-                            if let Err(e) = send_xml(&mut ws_tx, encode_sasl_response(None)).await {
-                                return SessionOutcome::Reconnect(Some(e));
-                            }
-                            state = HandshakeState::SaslSuccess;
-                        }
-                        Err(e) => {
+                    HandshakeState::SaslVerifyRspAuth { pending } => {
+                        if let Err(e) = verify_digest_md5_rspauth(&challenge_b64, pending) {
                             let _ = events.send(RealtimeEvent::SessionClosed {
                                 reason: SessionCloseReason::AuthFailed(e.to_string()),
                             });
                             return SessionOutcome::Stop;
                         }
+                        if let Err(e) = send_xml(&mut ws_tx, encode_sasl_response(None)).await {
+                            return SessionOutcome::Reconnect(Some(e));
+                        }
+                        state = HandshakeState::SaslAwaitSuccess;
                     }
-                }
-                XmppStanza::SaslSuccess(_) => {
-                    if !matches!(state, HandshakeState::SaslSuccess) {
-                        continue;
+                    _ => continue,
+                },
+                XmppStanza::SaslSuccess(success_b64) => match &state {
+                    HandshakeState::SaslVerifyRspAuth { pending } => {
+                        if let Err(e) = verify_digest_md5_rspauth(&success_b64, pending) {
+                            let _ = events.send(RealtimeEvent::SessionClosed {
+                                reason: SessionCloseReason::AuthFailed(e.to_string()),
+                            });
+                            return SessionOutcome::Stop;
+                        }
+                        debug!("XMPP SASL DIGEST-MD5 rspauth verified via <success>; reopening stream");
+                        if let Err(e) = send_xml(&mut ws_tx, encode_open(&config.domain)).await {
+                            return SessionOutcome::Reconnect(Some(e));
+                        }
+                        state = HandshakeState::PostAuthFeatures;
                     }
-                    debug!("XMPP SASL DIGEST-MD5 succeeded; reopening stream");
-                    if let Err(e) = send_xml(&mut ws_tx, encode_open(&config.domain)).await {
-                        return SessionOutcome::Reconnect(Some(e));
+                    HandshakeState::SaslAwaitSuccess => {
+                        debug!("XMPP SASL DIGEST-MD5 succeeded; reopening stream");
+                        if let Err(e) = send_xml(&mut ws_tx, encode_open(&config.domain)).await {
+                            return SessionOutcome::Reconnect(Some(e));
+                        }
+                        state = HandshakeState::PostAuthFeatures;
                     }
-                    state = HandshakeState::PostAuthFeatures;
-                }
+                    HandshakeState::SaslFirstChallenge => {
+                        let _ = events.send(RealtimeEvent::SessionClosed {
+                            reason: SessionCloseReason::AuthFailed(
+                                "unexpected SASL success before challenge".to_string(),
+                            ),
+                        });
+                        return SessionOutcome::Stop;
+                    }
+                    _ => continue,
+                },
                 XmppStanza::Iq {
                     id,
                     iq_type,
@@ -618,6 +655,13 @@ async fn run_ready_loop(
                         XmppStanza::StreamError { condition, text } => {
                             if let Some(reason) = map_stream_error(&condition, text.as_deref()) {
                                 fail_all_pending(&mut pending_p2p_acks, &mut pending_stanza_acks, "session closed");
+                                if reason.requires_logout() {
+                                    let svc = service.clone();
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        let _ = svc.clear_local_session_and_cache();
+                                    })
+                                    .await;
+                                }
                                 let _ = events.send(RealtimeEvent::SessionClosed { reason });
                                 return SessionOutcome::Stop;
                             }

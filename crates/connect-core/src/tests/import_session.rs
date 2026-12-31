@@ -94,3 +94,74 @@ fn test_read_only_live_shared_settings_if_present() {
         }
     }
 }
+
+#[cfg(windows)]
+#[test]
+fn test_r2_ffi02_cleanup_orphaned_import_snapshots_skips_ntfs_junctions() {
+    let dir = tempfile::tempdir().unwrap();
+
+    // 1. Junction AS `import_snapshots` root pointing to an external directory with `snap-*`
+    let victim_root = dir.path().join("victim_root");
+    let victim_snap = victim_root.join("snap-must-survive");
+    std::fs::create_dir_all(&victim_snap).unwrap();
+    let victim_file = victim_snap.join("important.txt");
+    std::fs::write(&victim_file, b"keep-me").unwrap();
+
+    let junction_root = dir.path().join("import_snapshots");
+    let st1 = std::process::Command::new("cmd")
+        .args([
+            "/c",
+            "mklink",
+            "/J",
+            junction_root.to_str().unwrap(),
+            victim_root.to_str().unwrap(),
+        ])
+        .status()
+        .expect("spawn mklink /J for root");
+    assert!(st1.success(), "mklink /J for snap_root failed");
+
+    cleanup_orphaned_import_snapshots_in(&junction_root);
+    assert!(
+        victim_file.exists(),
+        "cleanup_orphaned_import_snapshots_in must not traverse junction snap_root"
+    );
+    let _ = std::fs::remove_dir(&junction_root);
+
+    // 2. Real `import_snapshots` containing a real orphaned `snap-*` dir AND a junction `snap-*` entry
+    let real_root = dir.path().join("real_snapshots");
+    let real_orphan = real_root.join("snap-orphan");
+    std::fs::create_dir_all(&real_orphan).unwrap();
+    std::fs::write(real_orphan.join("stale.db"), b"stale").unwrap();
+    let unrelated = real_root.join("keep.txt");
+    std::fs::write(&unrelated, b"unrelated").unwrap();
+
+    let victim_entry = dir.path().join("victim_entry");
+    std::fs::create_dir_all(&victim_entry).unwrap();
+    let victim_entry_file = victim_entry.join("precious.txt");
+    std::fs::write(&victim_entry_file, b"precious").unwrap();
+
+    let junction_entry = real_root.join("snap-junction");
+    let st2 = std::process::Command::new("cmd")
+        .args([
+            "/c",
+            "mklink",
+            "/J",
+            junction_entry.to_str().unwrap(),
+            victim_entry.to_str().unwrap(),
+        ])
+        .status()
+        .expect("spawn mklink /J for entry");
+    assert!(st2.success(), "mklink /J for snap-* entry failed");
+
+    cleanup_orphaned_import_snapshots_in(&real_root);
+    assert!(
+        !real_orphan.exists(),
+        "genuine orphaned snap-* directory must still be removed"
+    );
+    assert!(unrelated.exists(), "non-snap file must be preserved");
+    assert!(
+        victim_entry_file.exists(),
+        "cleanup_orphaned_import_snapshots_in must not delete files inside junction snap-* target"
+    );
+    let _ = std::fs::remove_dir(&junction_entry);
+}

@@ -55,12 +55,12 @@ pub(super) fn bind(ctx: &CallbackContext<'_>) {
             let id_s = id.to_string();
             let suggested = {
                 let m = m_rc.borrow();
-                m.msg_index
+                let raw = m
+                    .msg_index
                     .get(&id_s)
                     .and_then(|&idx| m.messages.row_data(idx))
-                    .map(|row| row.file_name.to_string())
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or_else(|| "attachment.bin".to_string())
+                    .map(|row| row.file_name.to_string());
+                prepare_save_file_as_name(raw.as_deref())
             };
             let cc = c.clone();
             std::thread::spawn(move || {
@@ -132,8 +132,9 @@ pub(super) fn bind(ctx: &CallbackContext<'_>) {
         ui.on_save_viewer_image(move || {
             let saved = m_rc.borrow().viewer_last_frame.clone();
             if let Some((name, frame)) = saved {
+                let safe_name = prepare_save_viewer_image_name(&name);
                 std::thread::spawn(move || {
-                    if let Some(dest) = rfd::FileDialog::new().set_file_name(&name).save_file() {
+                    if let Some(dest) = rfd::FileDialog::new().set_file_name(&safe_name).save_file() {
                         let _ = bridge::save_frame_png(&frame, &dest);
                     }
                 });
@@ -152,7 +153,7 @@ pub(super) fn bind(ctx: &CallbackContext<'_>) {
             if let Some(message_id) = mid {
                 c.send(AppCommand::OpenAttachment { message_id });
             } else if let Some((name, frame)) = saved {
-                let safe_name = app_model::sanitize_file_name(&name);
+                let safe_name = prepare_save_viewer_image_name(&name);
                 let dest = connect_core::default_data_dir()
                     .join("media")
                     .join(&safe_name);
@@ -175,5 +176,75 @@ pub(super) fn bind(ctx: &CallbackContext<'_>) {
                 }
             }
         });
+    }
+}
+
+/// Sanitizes the suggested filename for the OS "Save As…" dialog so remote
+/// BiDi RLO overrides, path separators, control characters, and Windows
+/// reserved device names cannot spoof extensions or escape directories.
+pub(crate) fn prepare_save_file_as_name(raw_name: Option<&str>) -> String {
+    let candidate = raw_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("attachment.bin");
+    let safe = app_model::sanitize_file_name(candidate);
+    if safe.is_empty() {
+        "attachment.bin".to_string()
+    } else {
+        safe
+    }
+}
+
+/// Sanitizes the suggested filename for saving a viewer image and guarantees a
+/// `.png` extension (matching `bridge::save_frame_png`).
+pub(crate) fn prepare_save_viewer_image_name(raw_name: &str) -> String {
+    let safe = app_model::sanitize_file_name(raw_name);
+    if safe.to_ascii_lowercase().ends_with(".png") && safe.len() > 4 {
+        return safe;
+    }
+    let stem = match safe.rsplit_once('.') {
+        Some((s, _)) if !s.trim_matches(['.', ' ']).is_empty() => s,
+        _ => safe.as_str(),
+    };
+    app_model::sanitize_file_name(&format!("{stem}.png"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{prepare_save_file_as_name, prepare_save_viewer_image_name};
+
+    #[test]
+    fn prepare_save_file_as_name_strips_bidi_separators_and_reserved() {
+        let rlo = prepare_save_file_as_name(Some("report\u{202E}fdp.exe"));
+        assert!(!rlo.contains('\u{202E}'));
+        assert_eq!(rlo, "reportfdp.exe");
+
+        let traversal = prepare_save_file_as_name(Some("../../etc\\passwd.txt"));
+        assert!(!traversal.contains('/'));
+        assert!(!traversal.contains('\\'));
+
+        assert_eq!(prepare_save_file_as_name(Some("CON.txt")), "_CON.txt");
+        assert_eq!(prepare_save_file_as_name(Some("NUL")), "_NUL");
+        assert_eq!(prepare_save_file_as_name(None), "attachment.bin");
+        assert_eq!(prepare_save_file_as_name(Some("   ")), "attachment.bin");
+    }
+
+    #[test]
+    fn prepare_save_viewer_image_name_sanitizes_and_enforces_png() {
+        let rlo = prepare_save_viewer_image_name("photo\u{202E}gnp.exe");
+        assert!(!rlo.contains('\u{202E}'));
+        assert!(rlo.ends_with(".png"), "expected .png, got {rlo}");
+
+        let sep = prepare_save_viewer_image_name(r"..\..\dir/shot.jpg");
+        assert!(!sep.contains('/'));
+        assert!(!sep.contains('\\'));
+        assert!(sep.ends_with(".png"), "expected .png, got {sep}");
+
+        let reserved = prepare_save_viewer_image_name("CON.jpg");
+        assert_eq!(reserved, "_CON.png");
+
+        assert_eq!(prepare_save_viewer_image_name("screenshot.png"), "screenshot.png");
+        assert_eq!(prepare_save_viewer_image_name("SCREEN.PNG"), "SCREEN.PNG");
+        assert_eq!(prepare_save_viewer_image_name(""), "file.png");
     }
 }

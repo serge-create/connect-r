@@ -170,6 +170,7 @@ fn parse_top_level_node(node: roxmltree::Node<'_, '_>) -> Option<XmppStanza> {
             let mut is_muc = false;
             let mut status_value = None;
             let mut in_call = false;
+            let mut is_auto = false;
             for child in node.children().filter(|n| n.is_element()) {
                 if child.tag_name().name() == "x" {
                     if child.tag_name().namespace() == Some(NS_MUC_USER) {
@@ -181,6 +182,9 @@ fn parse_top_level_node(node: roxmltree::Node<'_, '_>) -> Option<XmppStanza> {
                         if child.attribute("call") == Some("1") {
                             in_call = true;
                         }
+                        if let Some(auto_attr) = child.attribute("auto") {
+                            is_auto = auto_attr == "1" || auto_attr.eq_ignore_ascii_case("true");
+                        }
                     }
                 }
             }
@@ -191,6 +195,7 @@ fn parse_top_level_node(node: roxmltree::Node<'_, '_>) -> Option<XmppStanza> {
                 is_muc,
                 status_value,
                 in_call,
+                is_auto,
             }))
         }
         "message" => {

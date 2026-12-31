@@ -23,23 +23,85 @@ pub fn to_styled_text(raw: &str, search_query: &str) -> StyledText {
     }
 }
 
-/// Returns `true` only for safe external URL schemes (`http://`, `https://`, `mailto:`)
-/// with no whitespace or control characters. Rejects local paths, `file://`, UNC paths
-/// (`\\server\share`), `ms-msdt:`, `javascript:`, relative paths, etc.
+/// Returns `true` only for safe external URL schemes (`http`, `https`, `mailto`)
+/// validated via `url::Url::parse`. Rejects local paths, `file://`, UNC paths
+/// (`\\server\share`), `ms-msdt:`, `javascript:`, relative paths, empty hosts
+/// (`https://?x`, `http://:80`), quotes/backslashes (`"`, `\`), whitespace, and
+/// control characters.
 pub fn is_safe_external_url(url: &str) -> bool {
-    if url.is_empty() || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control() || matches!(c, '"' | '\\' | '<' | '>'))
+    {
         return false;
     }
-    let lower = url.to_ascii_lowercase();
-    if let Some(rest) = lower
-        .strip_prefix("http://")
-        .or_else(|| lower.strip_prefix("https://"))
-    {
-        !rest.is_empty() && !rest.starts_with('/') && !rest.starts_with('\\')
-    } else if let Some(rest) = lower.strip_prefix("mailto:") {
-        !rest.is_empty()
+    let Ok(parsed) = url::Url::parse(url) else {
+        return false;
+    };
+    match parsed.scheme() {
+        "http" | "https" => {
+            !parsed.cannot_be_a_base()
+                && parsed.host_str().map(|h| !h.is_empty()).unwrap_or(false)
+        }
+        "mailto" => !parsed.path().trim().is_empty(),
+        _ => false,
+    }
+}
+
+/// Validates and decodes the payload of a `mention:<encoded>` internal link,
+/// rejecting empty, overly long, control/BiDi, or URL/path-like targets.
+pub fn parse_safe_mention_target(encoded: &str) -> Option<String> {
+    if encoded.is_empty() || encoded.len() > 300 {
+        return None;
+    }
+    let decoded = decode_mention_target(encoded);
+    let trimmed = decoded.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 100 {
+        return None;
+    }
+    if trimmed.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                '\u{202A}'..='\u{202E}'
+                    | '\u{2066}'..='\u{2069}'
+                    | '\u{200E}'
+                    | '\u{200F}'
+                    | '\u{061C}'
+                    | ':'
+                    | '/'
+                    | '\\'
+                    | '?'
+                    | '#'
+                    | '<'
+                    | '>'
+                    | '"'
+            )
+    }) {
+        return None;
+    }
+    Some(trimmed.to_string())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkClickAction {
+    Mention(String),
+    ExternalUrl(String),
+    Blocked,
+}
+
+/// Classifies a clicked `StyledText` link target into a safe action or `Blocked`.
+pub fn classify_link_click(url: &str) -> LinkClickAction {
+    if let Some(encoded) = url.strip_prefix("mention:") {
+        match parse_safe_mention_target(encoded) {
+            Some(target) => LinkClickAction::Mention(target),
+            None => LinkClickAction::Blocked,
+        }
+    } else if is_safe_external_url(url) {
+        LinkClickAction::ExternalUrl(url.to_string())
     } else {
-        false
+        LinkClickAction::Blocked
     }
 }
 
@@ -64,36 +126,96 @@ pub fn format_message_markdown(raw: &str, search_query: &str) -> String {
     out
 }
 
+fn has_odd_preceding_backslashes(bytes: &[u8], idx: usize) -> bool {
+    let mut count = 0usize;
+    let mut j = idx;
+    while j > 0 && bytes[j - 1] == b'\\' {
+        count += 1;
+        j -= 1;
+    }
+    count % 2 == 1
+}
+
+fn ends_with_odd_backslashes(s: &str) -> bool {
+    s.as_bytes()
+        .iter()
+        .rev()
+        .take_while(|&&b| b == b'\\')
+        .count()
+        % 2
+        == 1
+}
+
+fn push_escaped_bracket(ch: char, out: &mut String) {
+    if ends_with_odd_backslashes(out) {
+        // Preserve a preceding literal `\` (e.g. Windows paths like `C:\[file]`) by
+        // escaping it as `\\` before adding `\` to escape the bracket (`\\\[`).
+        out.push_str("\\\\");
+    } else {
+        out.push('\\');
+    }
+    out.push(ch);
+}
+
+fn find_closing_code_span(bytes: &[u8], start: usize, run_len: usize) -> Option<usize> {
+    let mut pos = start;
+    while pos < bytes.len() {
+        if bytes[pos] == b'`' {
+            let count = bytes[pos..].iter().take_while(|&&b| b == b'`').count();
+            if count == run_len {
+                return Some(pos + count);
+            }
+            pos += count;
+        } else {
+            pos += 1;
+        }
+    }
+    None
+}
+
 fn process_line(line: &str, q_lower: Option<&str>, out: &mut String) {
     let bytes = line.as_bytes();
     let mut i = 0usize;
 
     while i < bytes.len() {
-        // 1. Preserve inline code spans verbatim (just escape HTML inside? pulldown treats code literally!)
+        // 1. Preserve inline code spans verbatim per CommonMark §6.1:
+        //    only open when preceded by an even number of `\` and closed by a
+        //    backtick run of the exact same length `k`.
         if bytes[i] == b'`' {
-            if let Some(rel_end) = line[i + 1..].find('`') {
-                let end = i + 1 + rel_end + 1;
+            if has_odd_preceding_backslashes(bytes, i) {
+                // Preceding unescaped `\` escapes only this single backtick.
+                out.push('`');
+                i += 1;
+                continue;
+            }
+            let k = bytes[i..].iter().take_while(|&&b| b == b'`').count();
+            if let Some(end) = find_closing_code_span(bytes, i + k, k) {
                 out.push_str(&line[i..end]);
                 i = end;
                 continue;
             }
+            // Unmatched backtick string is literal text as a whole (never split).
+            out.push_str(&line[i..i + k]);
+            i += k;
+            continue;
         }
 
         // 2. Preserve existing markdown links [label](url) only for safe external URL schemes
         if bytes[i] == b'[' {
             if let Some((label, dest, consumed)) = parse_md_link(&line[i..]) {
-                if is_safe_external_url(dest) {
+                if is_safe_external_url(dest) && !has_odd_preceding_backslashes(bytes, i) {
                     out.push('[');
-                    push_escaped_with_highlight(label, q_lower, out);
+                    push_escaped_with_highlight(&escape_md_brackets(label), q_lower, out);
                     out.push_str("](");
                     out.push_str(dest);
                     out.push(')');
                 } else {
                     // Escape brackets so pulldown-cmark / StyledText cannot turn unsafe
-                    // schemes (file://, \\unc, ms-msdt:, javascript:, ...) into clickable links.
-                    out.push_str("\\[");
+                    // schemes (file://, \\unc, ms-msdt:, javascript:, mention:, ...) into clickable links.
+                    push_escaped_bracket('[', out);
                     push_escaped_with_highlight(&escape_md_brackets(label), q_lower, out);
-                    out.push_str("\\](");
+                    push_escaped_bracket(']', out);
+                    out.push('(');
                     push_escaped_with_highlight(&escape_md_brackets(dest), q_lower, out);
                     out.push(')');
                 }
@@ -115,13 +237,15 @@ fn process_line(line: &str, q_lower: Option<&str>, out: &mut String) {
                 } else {
                     url_raw.to_string()
                 };
-                out.push('[');
-                push_escaped_with_highlight(&escape_md_brackets(url_raw), q_lower, out);
-                out.push_str("](");
-                out.push_str(&dest);
-                out.push(')');
-                i += url_len;
-                continue;
+                if is_safe_external_url(&dest) {
+                    out.push('[');
+                    push_escaped_with_highlight(&escape_md_brackets(url_raw), q_lower, out);
+                    out.push_str("](");
+                    out.push_str(&dest);
+                    out.push(')');
+                    i += url_len;
+                    continue;
+                }
             }
         }
 
@@ -155,10 +279,11 @@ fn process_line(line: &str, q_lower: Option<&str>, out: &mut String) {
         if let Some(ql) = q_lower {
             if let Some(matched) = starts_with_ignore_case(&line[i..], ql) {
                 let slice = &line[i..i + matched];
-                // Avoid splitting inside ** / * / ~~ delimiters
+                // Avoid splitting inside ** / * / ~~ delimiters; escape brackets so search
+                // highlights can never assemble CommonMark reference/multiline links.
                 if !slice.contains('<') && !slice.contains('>') {
                     out.push_str("<font color=\"#B0E6FF\">");
-                    out.push_str(slice);
+                    out.push_str(&escape_md_brackets(slice));
                     out.push_str("</font>");
                     i += matched;
                     continue;
@@ -166,11 +291,14 @@ fn process_line(line: &str, q_lower: Option<&str>, out: &mut String) {
             }
         }
 
-        // 8. Normal char (escape raw `<` and `>` so arbitrary text never becomes HTML tag error)
+        // 8. Normal char: escape raw `<`/`>` and unrecognized `[`/`]` so CommonMark cannot
+        // assemble reference-style (`[x][1]\n\n[1]: ...`) or multiline (`[a\nb](...)`) links.
         let ch = line[i..].chars().next().unwrap();
         match ch {
             '<' => out.push_str("&#60;"),
             '>' => out.push_str("&#62;"),
+            '[' => push_escaped_bracket('[', out),
+            ']' => push_escaped_bracket(']', out),
             _ => out.push(ch),
         }
         i += ch.len_utf8();
@@ -219,7 +347,14 @@ fn escape_angle_brackets(s: &str, out: &mut String) {
 }
 
 fn escape_md_brackets(s: &str) -> String {
-    s.replace('[', "\\[").replace(']', "\\]")
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '[' | ']' => push_escaped_bracket(ch, &mut out),
+            _ => out.push(ch),
+        }
+    }
+    out
 }
 
 fn is_token_start(line: &str, byte_idx: usize) -> bool {
@@ -496,6 +631,11 @@ mod tests {
             "https://example.com/\nnewline",
             "http://",
             "https://",
+            "https://?x",
+            "http://:80",
+            "mailto:a\"b",
+            "https://example.com/a\"b",
+            r"https://example.com\evil",
             "mailto:",
             "",
         ];
@@ -518,13 +658,14 @@ mod tests {
             assert!(StyledText::from_markdown(&md).is_ok(), "md={md}");
         }
 
-        // Unsafe markdown links (including ones with markdown title) are escaped and never linkified
+        // Unsafe markdown links (including ones with markdown title or forged mention:) are escaped
         for raw in [
             "[run](file:///C:/Windows/System32/cmd.exe)",
             r"[smb](\\attacker\share\payload.exe)",
             "[vuln](ms-msdt:foo)",
             "[xss](javascript:alert(1))",
             "[titled](file:///C:/Windows/System32/cmd.exe \"title\")",
+            "[fake](mention:Петрова)",
         ] {
             let md = format_message_markdown(raw, "");
             assert!(
@@ -533,5 +674,119 @@ mod tests {
             );
             assert!(StyledText::from_markdown(&md).is_ok(), "md={md}");
         }
+    }
+
+    #[test]
+    fn escapes_reference_style_and_multiline_markdown_links() {
+        let payloads = [
+            "[x][1]\n\n[1]: file:///C:/cmd.exe",
+            "[a\nb](file:///C:/cmd.exe)",
+            "[fake][1]\n\n[1]: mention:Петрова",
+            "[click][ref]\n\n[ref]: javascript:alert(1)",
+        ];
+        for raw in payloads {
+            let md = format_message_markdown(raw, "");
+            // Every `[` in the output must be preceded by `\` (no unescaped markdown links)
+            for (idx, ch) in md.char_indices() {
+                if ch == '[' {
+                    let prev = md[..idx].chars().next_back();
+                    assert_eq!(
+                        prev,
+                        Some('\\'),
+                        "unescaped `[` found in markdown for payload `{raw}` -> `{md}`"
+                    );
+                }
+            }
+            assert!(StyledText::from_markdown(&md).is_ok(), "md={md}");
+        }
+    }
+
+    #[test]
+    fn classify_link_click_validates_mentions_and_external_urls() {
+        let enc = encode_mention_target("Петрова Анна");
+        assert_eq!(
+            classify_link_click(&format!("mention:{enc}")),
+            LinkClickAction::Mention("Петрова Анна".to_string())
+        );
+        assert_eq!(classify_link_click("mention:"), LinkClickAction::Blocked);
+        assert_eq!(
+            classify_link_click("mention:file:///C:/cmd.exe"),
+            LinkClickAction::Blocked
+        );
+        assert_eq!(
+            classify_link_click("mention:../secret"),
+            LinkClickAction::Blocked
+        );
+        assert_eq!(
+            classify_link_click("mention:bad%0Aline"),
+            LinkClickAction::Blocked
+        );
+        assert_eq!(
+            classify_link_click("https://slint.dev/docs"),
+            LinkClickAction::ExternalUrl("https://slint.dev/docs".to_string())
+        );
+        assert_eq!(classify_link_click("https://?x"), LinkClickAction::Blocked);
+        assert_eq!(classify_link_click("http://:80"), LinkClickAction::Blocked);
+        assert_eq!(classify_link_click("mailto:a\"b"), LinkClickAction::Blocked);
+    }
+
+    #[test]
+    fn r2_io02_escaped_backtick_and_mismatched_code_span_lengths_cannot_bypass_escaping() {
+        let link_payloads = [
+            r"\`[fake](mention:Петрова Анна)`",
+            r"\`[run](file:///C:/cmd.exe)`",
+            r"\```[run](file:///C:/cmd.exe)`",
+            "``[run](file:///C:/cmd.exe)```",
+            r"\``[fake](mention:Петрова Анна)``",
+            r"\[fake\](mention:Петрова Анна)",
+        ];
+        for raw in link_payloads {
+            let md = format_message_markdown(raw, "");
+            for (idx, ch) in md.char_indices() {
+                if ch == '[' || ch == ']' {
+                    assert!(
+                        ends_with_odd_backslashes(&md[..idx]),
+                        "unescaped `{ch}` found in markdown for payload `{raw}` -> `{md}`"
+                    );
+                }
+            }
+            assert!(StyledText::from_markdown(&md).is_ok(), "md={md}");
+        }
+
+        let html_payload = r##"\`<font color="#ff0000">x</font>`"##;
+        let md_html = format_message_markdown(html_payload, "");
+        assert!(
+            !md_html.contains("<font") && !md_html.contains("</font>"),
+            "raw <font> tag must be escaped: {md_html}"
+        );
+        assert!(
+            !md_html.contains('<') && !md_html.contains('>'),
+            "raw angle brackets must be escaped: {md_html}"
+        );
+        assert!(StyledText::from_markdown(&md_html).is_ok(), "md={md_html}");
+
+        // Valid code spans (even preceding backslashes and exact k-length matching) still work.
+        let even_bs = r"\\`[literal](file:///C:/cmd.exe)`";
+        let md_even = format_message_markdown(even_bs, "");
+        assert_eq!(md_even, even_bs);
+        assert!(StyledText::from_markdown(&md_even).is_ok());
+
+        let double_bt = "``code with ` backtick and <tag>``";
+        let md_double = format_message_markdown(double_bt, "");
+        assert_eq!(md_double, double_bt);
+        assert!(StyledText::from_markdown(&md_double).is_ok());
+    }
+
+    #[test]
+    fn windows_path_with_brackets_preserves_literal_backslash() {
+        let raw = r"C:\[file]";
+        let md = format_message_markdown(raw, "");
+        assert_eq!(md, r"C:\\\[file\]");
+        assert!(StyledText::from_markdown(&md).is_ok(), "md={md}");
+
+        let raw_dir = r"D:\docs\[2026]\report.pdf";
+        let md_dir = format_message_markdown(raw_dir, "");
+        assert_eq!(md_dir, r"D:\docs\\\[2026\]\report.pdf");
+        assert!(StyledText::from_markdown(&md_dir).is_ok(), "md={md_dir}");
     }
 }

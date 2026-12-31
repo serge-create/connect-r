@@ -369,73 +369,100 @@ pub(super) fn bind(ctx: &CallbackContext<'_>) {
         ui.on_link_clicked(move |url| {
             let url_s = url.to_string();
             info!(url = %url_s, "StyledText link clicked");
-            if let Some(encoded) = url_s.strip_prefix("mention:") {
-                let target_name = rich_text::decode_mention_target(encoded);
-                let lower = target_name.trim().to_lowercase();
-                let resolved = if is_demo {
-                    let chat_key = if lower.contains("петрова") {
-                        "p2p:u-petrova"
-                    } else if lower.contains("сидоров") {
-                        "p2p:u-sidorov"
-                    } else if lower.contains("смирнов") {
-                        "p2p:u-smirnov"
-                    } else if lower.contains("козлова") {
-                        "p2p:u-kozlova"
-                    } else if lower.contains("волков") {
-                        "p2p:u-volkov"
-                    } else {
-                        "p2p:u-petrova"
+            match rich_text::classify_link_click(&url_s) {
+                rich_text::LinkClickAction::Mention(target_name) => {
+                    let resolved = {
+                        let m = m_rc.borrow();
+                        resolve_mention_chat(&target_name, is_demo, &m.raw_chats)
                     };
-                    Some((chat_key.to_string(), target_name.clone()))
-                } else if !lower.is_empty() {
-                    let m = m_rc.borrow();
-                    m.raw_chats
-                        .iter()
-                        .find(|ch| !ch.is_group && ch.title.trim().to_lowercase() == lower)
-                        .or_else(|| {
-                            m.raw_chats.iter().find(|ch| {
-                                !ch.is_group && ch.title.trim().to_lowercase().contains(&lower)
-                            })
-                        })
-                        .or_else(|| {
-                            m.raw_chats
-                                .iter()
-                                .find(|ch| ch.title.trim().to_lowercase().contains(&lower))
-                        })
-                        .map(|ch| (ch.chat_key.clone(), ch.title.clone()))
-                } else {
-                    None
-                };
-
-                if let Some((chat_key, display)) = resolved {
-                    c.send(AppCommand::SelectChat { chat_key });
+                    if let Some((chat_key, display)) = resolved {
+                        c.send(AppCommand::SelectChat { chat_key });
+                        bridge::show_transient_toast(
+                            weak.clone(),
+                            format!("Открыт чат: {display}"),
+                            false,
+                        );
+                    } else {
+                        bridge::show_transient_toast(
+                            weak.clone(),
+                            format!("Чат с «{target_name}» не найден"),
+                            false,
+                        );
+                    }
+                }
+                rich_text::LinkClickAction::ExternalUrl(safe_url) => {
+                    let _ = open::that(&safe_url);
                     bridge::show_transient_toast(
                         weak.clone(),
-                        format!("Открыт чат: {display}"),
-                        false,
-                    );
-                } else {
-                    bridge::show_transient_toast(
-                        weak.clone(),
-                        format!("Чат с «{target_name}» не найден"),
+                        format!("Открыта ссылка: {safe_url}"),
                         false,
                     );
                 }
-            } else if rich_text::is_safe_external_url(&url_s) {
-                let _ = open::that(&url_s);
-                bridge::show_transient_toast(
-                    weak.clone(),
-                    format!("Открыта ссылка: {url_s}"),
-                    false,
-                );
-            } else {
-                warn!(url = %url_s, "Blocked unsafe external link");
-                bridge::show_transient_toast(
-                    weak.clone(),
-                    "Заблокирован переход по небезопасной ссылке".to_string(),
-                    true,
-                );
+                rich_text::LinkClickAction::Blocked => {
+                    warn!(url = %url_s, "Blocked unsafe link");
+                    bridge::show_transient_toast(
+                        weak.clone(),
+                        "Заблокирован переход по небезопасной ссылке".to_string(),
+                        true,
+                    );
+                }
             }
         });
+    }
+}
+
+pub(crate) fn resolve_mention_chat(
+    target_name: &str,
+    is_demo: bool,
+    raw_chats: &[app_model::ChatListItem],
+) -> Option<(String, String)> {
+    let lower = target_name.trim().to_lowercase();
+    if lower.chars().count() < 2 {
+        return None;
+    }
+    if is_demo {
+        let chat_key = if lower.contains("петрова") {
+            "p2p:u-petrova"
+        } else if lower.contains("сидоров") {
+            "p2p:u-sidorov"
+        } else if lower.contains("смирнов") {
+            "p2p:u-smirnov"
+        } else if lower.contains("козлова") {
+            "p2p:u-kozlova"
+        } else if lower.contains("волков") {
+            "p2p:u-volkov"
+        } else {
+            return None;
+        };
+        return Some((chat_key.to_string(), target_name.trim().to_string()));
+    }
+    raw_chats
+        .iter()
+        .find(|ch| !ch.is_group && ch.title.trim().to_lowercase() == lower)
+        .or_else(|| {
+            raw_chats
+                .iter()
+                .find(|ch| !ch.is_group && ch.title.trim().to_lowercase().contains(&lower))
+        })
+        .or_else(|| {
+            raw_chats
+                .iter()
+                .find(|ch| ch.title.trim().to_lowercase().contains(&lower))
+        })
+        .map(|ch| (ch.chat_key.clone(), ch.title.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_mention_chat;
+
+    #[test]
+    fn resolve_mention_chat_rejects_short_and_unknown_demo_targets() {
+        assert!(resolve_mention_chat("а", true, &[]).is_none());
+        assert!(resolve_mention_chat("неизвестный", true, &[]).is_none());
+        assert_eq!(
+            resolve_mention_chat("Петрова Анна", true, &[]),
+            Some(("p2p:u-petrova".to_string(), "Петрова Анна".to_string()))
+        );
     }
 }

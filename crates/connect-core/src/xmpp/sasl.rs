@@ -46,9 +46,24 @@ pub fn xmpp_timestamp_to_iso(raw: Option<&str>) -> String {
     Utc::now().format("%Y-%m-%dT%H:%M:%S%.6fZ").to_string()
 }
 
+fn is_valid_xml_1_0_char(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0009}'
+            | '\u{000A}'
+            | '\u{000D}'
+            | '\u{0020}'..='\u{D7FF}'
+            | '\u{E000}'..='\u{FFFD}'
+            | '\u{10000}'..='\u{10FFFF}'
+    )
+}
+
 pub fn xml_escape(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for ch in input.chars() {
+        if !is_valid_xml_1_0_char(ch) {
+            continue;
+        }
         match ch {
             '&' => out.push_str("&amp;"),
             '<' => out.push_str("&lt;"),
@@ -141,16 +156,31 @@ pub fn parse_digest_challenge(challenge: &str) -> HashMap<String, String> {
     map
 }
 
-#[allow(clippy::too_many_arguments)]
-pub fn build_digest_md5_response(
+#[derive(Clone)]
+pub struct DigestMd5PendingAuth {
+    expected_rspauth: String,
+}
+
+impl std::fmt::Debug for DigestMd5PendingAuth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DigestMd5PendingAuth")
+            .field("expected_rspauth", &"<redacted>")
+            .finish()
+    }
+}
+
+impl DigestMd5PendingAuth {
+    pub fn expected_rspauth(&self) -> &str {
+        &self.expected_rspauth
+    }
+}
+
+fn digest_md5_ha1(
     username: &str,
     password: &str,
     realm: &str,
     nonce: &str,
     cnonce: &str,
-    nc: &str,
-    qop: &str,
-    digest_uri: &str,
 ) -> String {
     let mut h0_hasher = Md5::new();
     h0_hasher.update(format!("{username}:{realm}:{password}").as_bytes());
@@ -162,29 +192,59 @@ pub fn build_digest_md5_response(
     a1.extend_from_slice(nonce.as_bytes());
     a1.push(b':');
     a1.extend_from_slice(cnonce.as_bytes());
-    let ha1 = md5_bytes_hex(&a1);
+    md5_bytes_hex(&a1)
+}
 
+#[allow(clippy::too_many_arguments)]
+pub fn build_digest_md5_response(
+    username: &str,
+    password: &str,
+    realm: &str,
+    nonce: &str,
+    cnonce: &str,
+    nc: &str,
+    qop: &str,
+    digest_uri: &str,
+) -> String {
+    let ha1 = digest_md5_ha1(username, password, realm, nonce, cnonce);
     let ha2 = md5_hex(&format!("AUTHENTICATE:{digest_uri}"));
     md5_hex(&format!("{ha1}:{nonce}:{nc}:{cnonce}:{qop}:{ha2}"))
 }
 
-pub fn build_digest_md5_sasl_payload(
+/// Computes the expected RFC 2831 §2.1.3 `rspauth` server authentication digest
+/// (`A2 = ":" digest-uri-value` without `"AUTHENTICATE"`).
+#[allow(clippy::too_many_arguments)]
+pub fn build_digest_md5_rspauth(
+    username: &str,
+    password: &str,
+    realm: &str,
+    nonce: &str,
+    cnonce: &str,
+    nc: &str,
+    qop: &str,
+    digest_uri: &str,
+) -> String {
+    let ha1 = digest_md5_ha1(username, password, realm, nonce, cnonce);
+    let ha2 = md5_hex(&format!(":{digest_uri}"));
+    md5_hex(&format!("{ha1}:{nonce}:{nc}:{cnonce}:{qop}:{ha2}"))
+}
+
+/// Processes the first DIGEST-MD5 `<challenge>` stanza (requiring `nonce`),
+/// returning the base64 client `<response>` payload and the pending state
+/// required to verify the server's `rspauth` in step 2.
+pub fn build_digest_md5_first_response(
     username: &str,
     password: &str,
     domain: &str,
     challenge_b64: &str,
     cnonce: &str,
-) -> Result<SaslChallengeAction, ConnectError> {
+) -> Result<(String, DigestMd5PendingAuth), ConnectError> {
     let decoded_bytes = BASE64_STANDARD
         .decode(challenge_b64.trim().as_bytes())
         .map_err(|e| ConnectError::Deserialization(format!("SASL challenge base64: {e}")))?;
     let decoded = String::from_utf8(decoded_bytes)
         .map_err(|e| ConnectError::Deserialization(format!("SASL challenge utf8: {e}")))?;
     let params = parse_digest_challenge(&decoded);
-
-    if params.contains_key("rspauth") && !params.contains_key("nonce") {
-        return Ok(SaslChallengeAction::EmptyResponse);
-    }
 
     let nonce = params
         .get("nonce")
@@ -221,6 +281,16 @@ pub fn build_digest_md5_sasl_payload(
         qop,
         &digest_uri,
     );
+    let expected_rspauth = build_digest_md5_rspauth(
+        username,
+        password,
+        realm,
+        nonce,
+        cnonce,
+        nc,
+        qop,
+        &digest_uri,
+    );
 
     let raw_response = format!(
         "username={},realm={},nonce={},cnonce={},nc={},qop={},digest-uri={},response={},charset=utf-8",
@@ -233,8 +303,67 @@ pub fn build_digest_md5_sasl_payload(
         quote_sasl_value(&digest_uri),
         response
     );
-    Ok(SaslChallengeAction::Response(
+    Ok((
         BASE64_STANDARD.encode(raw_response.as_bytes()),
+        DigestMd5PendingAuth { expected_rspauth },
     ))
+}
+
+fn constant_time_eq_ascii_lower(a: &str, b: &str) -> bool {
+    let a_bytes = a.as_bytes();
+    let b_bytes = b.as_bytes();
+    if a_bytes.len() != b_bytes.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (&x, &y) in a_bytes.iter().zip(b_bytes.iter()) {
+        diff |= x.to_ascii_lowercase() ^ y.to_ascii_lowercase();
+    }
+    diff == 0
+}
+
+/// Verifies the server's `rspauth` directive from the second `<challenge>` or
+/// `<success>` payload against `pending.expected_rspauth`.
+pub fn verify_digest_md5_rspauth(
+    payload_b64: &str,
+    pending: &DigestMd5PendingAuth,
+) -> Result<(), ConnectError> {
+    let trimmed = payload_b64.trim();
+    if trimmed.is_empty() {
+        return Err(ConnectError::Deserialization(
+            "SASL server response missing rspauth".to_string(),
+        ));
+    }
+    let decoded_bytes = BASE64_STANDARD
+        .decode(trimmed.as_bytes())
+        .map_err(|e| ConnectError::Deserialization(format!("SASL rspauth base64: {e}")))?;
+    let decoded = String::from_utf8(decoded_bytes)
+        .map_err(|e| ConnectError::Deserialization(format!("SASL rspauth utf8: {e}")))?;
+    let params = parse_digest_challenge(&decoded);
+    let actual = params
+        .get("rspauth")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            ConnectError::Deserialization("SASL server response missing rspauth".to_string())
+        })?;
+    if !constant_time_eq_ascii_lower(actual, &pending.expected_rspauth) {
+        return Err(ConnectError::Deserialization(
+            "SASL server rspauth verification failed".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+pub fn build_digest_md5_sasl_payload(
+    username: &str,
+    password: &str,
+    domain: &str,
+    challenge_b64: &str,
+    cnonce: &str,
+) -> Result<SaslChallengeAction, ConnectError> {
+    let (payload, _) =
+        build_digest_md5_first_response(username, password, domain, challenge_b64, cnonce)?;
+    Ok(SaslChallengeAction::Response(payload))
 }
 

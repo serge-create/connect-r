@@ -64,6 +64,8 @@ pub struct ChatListItem {
     pub unread_count: i32,
     pub is_pinned: bool,
     pub is_selected: bool,
+    pub notifications_enabled: bool,
+    pub birthday: Option<String>,
 }
 
 /// Builds a `ChatListItem` directly from `ChatSummary` metadata populated by `connect-core`.
@@ -153,5 +155,7 @@ pub fn build_chat_list_item(
         unread_count: chat.unread_count.max(0),
         is_pinned: chat.pinned_position.is_some(),
         is_selected: selected_key == Some(chat.chat_key.as_str()),
+        notifications_enabled: chat.notifications_enabled,
+        birthday: chat.birthday.clone(),
     }
 }

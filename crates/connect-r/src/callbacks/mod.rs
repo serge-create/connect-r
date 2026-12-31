@@ -2,7 +2,7 @@ mod auth;
 mod chat;
 mod media;
 mod messages;
-mod settings;
+pub(crate) mod settings;
 mod tickets;
 
 use std::cell::RefCell;

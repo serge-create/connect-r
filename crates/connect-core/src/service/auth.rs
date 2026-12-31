@@ -55,6 +55,7 @@ impl ConnectService {
             ..SessionState::default()
         };
 
+        let mut session_endpoints = Vec::new();
         match self
             .api
             .fetch_auth_session(&rest_url, &session.token)
@@ -64,7 +65,8 @@ impl ConnectService {
                 if fs_base_url(&auth_session.servers).is_none() {
                     warn!("Auth session does not contain an FS endpoint");
                 }
-                self.set_session_endpoints(extract_targets_from_servers(&auth_session.servers));
+                session_endpoints = extract_targets_from_servers(&auth_session.servers);
+                self.set_session_endpoints(session_endpoints.clone());
                 apply_auth_session_to_state(&auth_session, &mut session);
             }
             Err(e) => {
@@ -80,6 +82,7 @@ impl ConnectService {
             let session_c = session.clone();
             let secret_store = self.secret_store.clone();
             let account = self.secret_account.clone();
+            let endpoints_c = session_endpoints.clone();
             if session.remember_me {
                 let secrets = SessionSecrets {
                     token: session_c.token.clone(),
@@ -87,8 +90,18 @@ impl ConnectService {
                 };
                 self.set_volatile_session(None);
                 self.with_store_blocking(move |store| {
+                    let prev_agent = store
+                        .load_session()?
+                        .map(|s| s.agent_id)
+                        .unwrap_or_default();
+                    if prev_agent.is_empty() || prev_agent != agent_id {
+                        store.clear_session_and_cache()?;
+                    }
                     secret_store.set_session_secrets(&account, &secrets)?;
                     store.save_session(&session_c)?;
+                    if !endpoints_c.is_empty() {
+                        store.save_session_endpoints(&endpoints_c)?;
+                    }
                     store.upsert_agents_with_avatars(&[(agent_id, display_name, own_avatar_url)])?;
                     Ok(())
                 })
@@ -96,10 +109,21 @@ impl ConnectService {
             } else {
                 self.set_volatile_session(Some(session_c));
                 self.with_store_blocking(move |store| {
-                    store.clear_session()?;
-                    secret_store.delete_session_secrets(&account)?;
+                    let prev_agent = store
+                        .load_session()?
+                        .map(|s| s.agent_id)
+                        .unwrap_or_default();
+                    let secret_res = secret_store.delete_session_secrets(&account);
+                    if prev_agent.is_empty() || prev_agent != agent_id {
+                        store.clear_session_and_cache()?;
+                    } else {
+                        store.clear_session()?;
+                    }
                     store.upsert_agents_with_avatars(&[(agent_id, display_name, own_avatar_url)])?;
-                    Ok(())
+                    if let Err(ref e) = secret_res {
+                        warn!(error = %e, "Failed to delete session secrets for remember_me=false login");
+                    }
+                    secret_res
                 })
                 .await?;
             }
@@ -172,7 +196,8 @@ impl ConnectService {
             is_imported,
             ..SessionState::default()
         };
-        self.set_session_endpoints(extract_targets_from_servers(&auth_session.servers));
+        let session_endpoints = extract_targets_from_servers(&auth_session.servers);
+        self.set_session_endpoints(session_endpoints.clone());
         apply_auth_session_to_state(&auth_session, &mut session);
 
         let agent_id = session.agent_id.clone();
@@ -187,10 +212,19 @@ impl ConnectService {
             };
             let secret_store = self.secret_store.clone();
             let account = self.secret_account.clone();
+            let endpoints_c = session_endpoints.clone();
             self.set_volatile_session(None);
             self.with_store_blocking(move |store| {
+                let prev_agent = store
+                    .load_session()?
+                    .map(|s| s.agent_id)
+                    .unwrap_or_default();
+                if prev_agent.is_empty() || prev_agent != agent_id {
+                    store.clear_session_and_cache()?;
+                }
                 secret_store.set_session_secrets(&account, &secrets)?;
                 store.save_session(&session_c)?;
+                store.save_session_endpoints(&endpoints_c)?;
                 if !agent_id.is_empty() {
                     store.upsert_agents_with_avatars(&[(agent_id, display_name, own_avatar_url)])?;
                 }
@@ -266,7 +300,8 @@ impl ConnectService {
             .fetch_auth_session(&updated.rest_url, &updated.token)
             .await?;
 
-        self.set_session_endpoints(extract_targets_from_servers(&auth_session.servers));
+        let session_endpoints = extract_targets_from_servers(&auth_session.servers);
+        self.set_session_endpoints(session_endpoints.clone());
         apply_auth_session_to_state(&auth_session, &mut updated);
         let own_avatar_url = updated.user_avatar_url.clone();
         updated.password_md5 = None;
@@ -278,6 +313,7 @@ impl ConnectService {
             let updated_c = updated.clone();
             let secret_store = self.secret_store.clone();
             let account = self.secret_account.clone();
+            let endpoints_c = session_endpoints.clone();
             if updated_c.remember_me {
                 let secrets = SessionSecrets {
                     token: updated_c.token.clone(),
@@ -289,6 +325,7 @@ impl ConnectService {
                     }
                     secret_store.set_session_secrets(&account, &secrets)?;
                     store.save_session(&updated_c)?;
+                    store.save_session_endpoints(&endpoints_c)?;
                     if !updated_c.agent_id.is_empty() {
                         let _ = store.upsert_agents_with_avatars(&[(
                             updated_c.agent_id,
@@ -393,7 +430,8 @@ impl ConnectService {
         if !detected.user_id.trim().is_empty() && auth_session.user.agent.id.trim().is_empty() {
             updated.agent_id = detected.user_id.trim().to_string();
         }
-        self.set_session_endpoints(extract_targets_from_servers(&auth_session.servers));
+        let session_endpoints = extract_targets_from_servers(&auth_session.servers);
+        self.set_session_endpoints(session_endpoints.clone());
         apply_auth_session_to_state(&auth_session, &mut updated);
 
         if self.session_gen.load(Ordering::SeqCst) != gen_before {
@@ -407,12 +445,14 @@ impl ConnectService {
             };
             let secret_store = self.secret_store.clone();
             let account = self.secret_account.clone();
+            let endpoints_c = session_endpoints.clone();
             self.with_store_blocking(move |store| {
                 if store.load_session()?.is_none() {
                     return Err(ConnectError::NotAuthenticated);
                 }
                 secret_store.set_session_secrets(&account, &secrets)?;
                 store.save_session(&updated_c)?;
+                store.save_session_endpoints(&endpoints_c)?;
                 Ok(())
             })
             .await?;
@@ -425,8 +465,8 @@ impl ConnectService {
     /// Re-authenticates an expired token with singleflight locking so concurrent
     /// `401` responses do not trigger duplicate refresh requests. When no
     /// refresh is possible (the normal case for non-imported sessions), clears
-    /// both SQLite session metadata and OS keyring secrets cleanly and returns
-    /// [`ConnectError::TokenExpired`].
+    /// SQLite session metadata, cached data, and OS keyring secrets cleanly and
+    /// returns [`ConnectError::TokenExpired`].
     pub(super) async fn reauth_or_clear(&self, failed_token: &str) -> Result<SessionState, ConnectError> {
         let _guard = self.reauth_lock.lock().await;
         if let Some(current) = self.load_saved_session()? {
@@ -447,7 +487,7 @@ impl ConnectService {
                     let _ = self
                         .with_store_blocking(move |store| {
                             let _ = secret_store.delete_session_secrets(&account);
-                            store.clear_session()
+                            store.clear_session_and_cache()
                         })
                         .await;
                 }
@@ -510,8 +550,13 @@ impl ConnectService {
         let secret_store = self.secret_store.clone();
         let account = self.secret_account.clone();
         self.with_store_blocking(move |store| {
-            secret_store.delete_session_secrets(&account)?;
-            store.clear_session_and_cache()
+            let secret_res = secret_store.delete_session_secrets(&account);
+            let db_res = store.clear_session_and_cache();
+            if let Err(ref e) = secret_res {
+                warn!(error = %e, "Failed to delete session secrets during logout; SQLite cache cleared");
+            }
+            db_res?;
+            secret_res
         })
         .await?;
         Ok(())
@@ -522,18 +567,50 @@ impl ConnectService {
         self.stop_realtime();
         self.set_volatile_session(None);
         self.set_session_endpoints(Vec::new());
-        self.secret_store
-            .delete_session_secrets(&self.secret_account)?;
-        self.lock_store()?.clear_session()
+        let secret_res = self
+            .secret_store
+            .delete_session_secrets(&self.secret_account);
+        let db_res = self.lock_store()?.clear_session();
+        if let Err(ref e) = secret_res {
+            warn!(error = %e, "Failed to delete session secrets during clear_local_session_only; SQLite session cleared");
+        }
+        db_res?;
+        secret_res
+    }
+
+    /// Clears local session metadata, SQLite cache, and OS keyring secrets
+    /// without performing a remote logout request (used on forced logout such
+    /// as XMPP `NeedLogout` / `UserRemoved`). SQLite is always cleared even if
+    /// deleting secrets from the OS keyring returns an error.
+    pub fn clear_local_session_and_cache(&self) -> Result<(), ConnectError> {
+        self.session_gen.fetch_add(1, Ordering::SeqCst);
+        self.stop_realtime();
+        self.set_volatile_session(None);
+        self.set_session_endpoints(Vec::new());
+        let secret_res = self
+            .secret_store
+            .delete_session_secrets(&self.secret_account);
+        let db_res = self.lock_store()?.clear_session_and_cache();
+        if let Err(ref e) = secret_res {
+            warn!(error = %e, "Failed to delete session secrets during clear_local_session_and_cache; SQLite cache cleared");
+        }
+        db_res?;
+        secret_res
     }
 
     pub async fn fetch_active_sessions(&self) -> Result<Vec<ActiveSessionResponse>, ConnectError> {
-        self.with_reauth(|session| async move {
-            self.api
-                .fetch_active_sessions(&session.rest_url, &session.token)
-                .await
-        })
-        .await
+        let sessions = self
+            .with_reauth(|session| async move {
+                self.api
+                    .fetch_active_sessions(&session.rest_url, &session.token)
+                    .await
+            })
+            .await?;
+        let sessions_c = sessions.clone();
+        let _ = self
+            .with_store_blocking(move |store| store.save_cached_active_sessions(&sessions_c))
+            .await;
+        Ok(sessions)
     }
 
     pub async fn terminate_active_session(
@@ -541,6 +618,7 @@ impl ConnectService {
         target_token: Option<&str>,
     ) -> Result<(), ConnectError> {
         let target = target_token.map(str::to_string);
+        let clear_others = target.is_none();
         self.with_reauth(|session| {
             let target_c = target.clone();
             async move {
@@ -548,6 +626,44 @@ impl ConnectService {
                     .delete_active_session(&session.rest_url, &session.token, target_c.as_deref())
                     .await
             }
+        })
+        .await?;
+        if clear_others {
+            let own_sid = self
+                .load_saved_session()
+                .ok()
+                .flatten()
+                .map(|s| s.session_id)
+                .unwrap_or_default();
+            let _ = self
+                .with_store_blocking(move |store| {
+                    let mut cached = store.load_cached_active_sessions()?;
+                    if !own_sid.is_empty() {
+                        cached.retain(|s| s.session_id == own_sid);
+                    } else {
+                        cached.clear();
+                    }
+                    store.save_cached_active_sessions(&cached)
+                })
+                .await;
+        }
+        Ok(())
+    }
+
+    /// Removes a terminated `session_id` from the offline SQLite active sessions cache.
+    pub async fn prune_cached_active_session(&self, session_id: &str) -> Result<(), ConnectError> {
+        let sid = session_id.trim().to_string();
+        if sid.is_empty() {
+            return Ok(());
+        }
+        self.with_store_blocking(move |store| {
+            let mut cached = store.load_cached_active_sessions()?;
+            let prev = cached.len();
+            cached.retain(|s| s.session_id != sid);
+            if cached.len() != prev {
+                store.save_cached_active_sessions(&cached)?;
+            }
+            Ok(())
         })
         .await
     }

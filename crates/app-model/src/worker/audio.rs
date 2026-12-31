@@ -79,7 +79,7 @@ fn audio_worker(
                          err: String,
                          playing_id: &Arc<Mutex<Option<String>>>,
                          event_sink: &EventSink| {
-        warn!(error = %err, path = %path.display(), "audio playback failed; falling back to system player");
+        warn!(error = %err, path = %path.display(), "audio playback failed; refusing auto-exec fallback");
         if let Ok(mut g) = playing_id.lock() {
             if g.as_deref() == Some(message_id.as_str()) {
                 *g = None;
@@ -90,10 +90,17 @@ fn audio_worker(
             playing: false,
             paused: false,
         });
-        event_sink(AppEvent::InfoToast(
-            "Формат не поддерживается встроенным плеером — открываю в системе".to_string(),
-        ));
-        event_sink(AppEvent::FileReadyToOpen(path));
+        if crate::state::has_allowed_audio_extension(&path) {
+            event_sink(AppEvent::InfoToast(
+                "Не удалось воспроизвести аудио встроенным плеером — файл показан в папке"
+                    .to_string(),
+            ));
+            event_sink(AppEvent::FileReadyToReveal(path));
+        } else {
+            event_sink(AppEvent::ErrorToast(
+                "Заблокировано воспроизведение файла с недопустимым аудио-расширением".to_string(),
+            ));
+        }
     };
 
     loop {
@@ -103,6 +110,17 @@ fn audio_worker(
                     old_sink.stop();
                 }
                 clear_active(&mut active_id, &playing_id, &event_sink);
+
+                if !crate::state::has_allowed_audio_extension(&path) {
+                    emit_fallback(
+                        message_id,
+                        path,
+                        "extension not in audio allowlist".to_string(),
+                        &playing_id,
+                        &event_sink,
+                    );
+                    continue;
+                }
 
                 let file = match std::fs::File::open(&path) {
                     Ok(f) => f,
@@ -203,7 +221,7 @@ mod tests {
     use std::time::Instant;
 
     #[test]
-    fn audio_controller_falls_back_to_system_player_on_invalid_file() {
+    fn audio_controller_reveals_instead_of_opening_on_invalid_audio_file() {
         let events: Arc<Mutex<Vec<AppEvent>>> = Arc::new(Mutex::new(Vec::new()));
         let ev_c = events.clone();
         let sink: EventSink = Arc::new(move |ev| {
@@ -216,14 +234,14 @@ mod tests {
 
         ctrl.toggle_file("msg-audio-1".to_string(), bad_audio.clone());
         let deadline = Instant::now() + Duration::from_secs(3);
-        let mut saw_fallback = false;
+        let mut saw_reveal = false;
         let mut saw_stopped = false;
         while Instant::now() < deadline {
             {
                 let guard = events.lock().unwrap();
-                saw_fallback = guard
+                saw_reveal = guard
                     .iter()
-                    .any(|e| matches!(e, AppEvent::FileReadyToOpen(p) if p == &bad_audio));
+                    .any(|e| matches!(e, AppEvent::FileReadyToReveal(p) if p == &bad_audio));
                 saw_stopped = guard.iter().any(|e| {
                     matches!(
                         e,
@@ -235,14 +253,61 @@ mod tests {
                     )
                 });
             }
-            if saw_fallback && saw_stopped {
+            if saw_reveal && saw_stopped {
                 break;
             }
             std::thread::sleep(Duration::from_millis(20));
         }
-        assert!(saw_fallback, "expected FileReadyToOpen fallback event");
+        let guard = events.lock().unwrap();
+        assert!(saw_reveal, "expected FileReadyToReveal fallback event");
         assert!(saw_stopped, "expected AudioStateChanged stopped event");
+        assert!(
+            !guard.iter().any(|e| matches!(e, AppEvent::FileReadyToOpen(_))),
+            "AudioController must never emit FileReadyToOpen on decode failure"
+        );
+        drop(guard);
         assert!(ctrl.current_playing().is_none());
+        ctrl.stop();
+    }
+
+    #[test]
+    fn audio_controller_blocks_non_audio_extension_without_file_ready_to_open() {
+        let events: Arc<Mutex<Vec<AppEvent>>> = Arc::new(Mutex::new(Vec::new()));
+        let ev_c = events.clone();
+        let sink: EventSink = Arc::new(move |ev| {
+            ev_c.lock().unwrap().push(ev);
+        });
+        let mut ctrl = AudioController::new(sink);
+        let tmp = tempfile::tempdir().unwrap();
+        let disguised = tmp.path().join("voice.rdp");
+        std::fs::write(&disguised, b"full address:s:attacker.example").unwrap();
+
+        ctrl.toggle_file("msg-audio-rdp".to_string(), disguised);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut saw_error = false;
+        while Instant::now() < deadline {
+            if events
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|e| matches!(e, AppEvent::ErrorToast(_)))
+            {
+                saw_error = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let guard = events.lock().unwrap();
+        assert!(saw_error, "expected ErrorToast for non-audio extension");
+        assert!(
+            !guard.iter().any(|e| matches!(e, AppEvent::FileReadyToOpen(_))),
+            "AudioController must never emit FileReadyToOpen for non-audio file"
+        );
+        assert!(
+            !guard.iter().any(|e| matches!(e, AppEvent::FileReadyToReveal(_))),
+            "AudioController must not reveal blocked non-audio file"
+        );
+        drop(guard);
         ctrl.stop();
     }
 }

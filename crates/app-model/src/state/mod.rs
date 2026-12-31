@@ -1052,6 +1052,8 @@ mod tests {
             unread_count: 2,
             pinned_position: None,
             xmpp_domain: None,
+            notifications_enabled: true,
+            birthday: None,
         };
         let item = build_chat_list_item(&conf, &pres, None);
         assert_eq!(item.subtitle, "11 участников");
@@ -1083,6 +1085,8 @@ mod tests {
             unread_count: 0,
             pinned_position: None,
             xmpp_domain: None,
+            notifications_enabled: true,
+            birthday: None,
         };
         let out_item = build_chat_list_item(&p2p_out, &pres, Some("p2p:u-2"));
         assert_eq!(out_item.last_msg_prefix, "Вы:");
@@ -1225,6 +1229,8 @@ mod tests {
             unread_count: unread,
             pinned_position: None,
             xmpp_domain: None,
+            notifications_enabled: true,
+            birthday: None,
         };
         let chats = vec![
             mk("p2p:1", ChatKind::P2P, 2),
@@ -1388,5 +1394,43 @@ mod tests {
         assert_eq!(t_z.timestamp_millis() + 500, t_naive_frac.timestamp_millis());
         assert!(parse_iso_timestamp_utc("").is_none());
         assert!(parse_iso_timestamp_utc("not-a-timestamp").is_none());
+    }
+
+    #[test]
+    fn audio_allowlist_blocks_disguised_non_audio_attachments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut rdp_msg = sample_msg("m-rdp", "u1", "Автор", "", "2026-12-30T10:00:00Z", false);
+        rdp_msg.msg_type = 70;
+        rdp_msg.file_name = Some("voice.rdp".into());
+        rdp_msg.audio_duration = Some(5);
+
+        assert!(!has_allowed_audio_extension(std::path::Path::new("voice.rdp")));
+        assert!(!has_allowed_audio_extension(std::path::Path::new("voice.xll")));
+        assert!(!has_allowed_audio_extension(std::path::Path::new("voice.docm")));
+        assert!(!has_allowed_audio_extension(std::path::Path::new("voice.html")));
+        assert!(!is_safe_audio_message(&rdp_msg));
+
+        let feed = build_message_feed("p2p:u1", false, "me", &[rdp_msg.clone()], None, &HashMap::new());
+        let item = feed.iter().find(|i| i.id == "m-rdp").unwrap();
+        assert!(!item.is_audio, "voice.rdp with audio_duration must not be treated as audio");
+
+        let audio_path = expected_audio_path(tmp.path(), &rdp_msg);
+        assert_eq!(
+            audio_path.extension().and_then(|e| e.to_str()),
+            Some("ogg"),
+            "expected_audio_path must not preserve non-audio .rdp extension: {}",
+            audio_path.display()
+        );
+
+        for ext in ["ogg", "opus", "mp3", "wav", "m4a", "aac", "oga", "flac"] {
+            let mut ok_msg = sample_msg("m-ok", "u1", "Автор", "", "2026-12-30T10:00:00Z", false);
+            ok_msg.msg_type = 70;
+            ok_msg.file_name = Some(format!("clip.{ext}"));
+            ok_msg.audio_duration = Some(5);
+            assert!(has_allowed_audio_extension(std::path::Path::new(&format!("clip.{ext}"))));
+            assert!(is_safe_audio_message(&ok_msg));
+            let p = expected_audio_path(tmp.path(), &ok_msg);
+            assert_eq!(p.extension().and_then(|e| e.to_str()), Some(ext));
+        }
     }
 }

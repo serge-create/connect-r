@@ -3,7 +3,8 @@ use crate::*;
 #[test]
 fn test_digest_md5_rfc2831_vector() {
     use crate::xmpp::{
-        build_digest_md5_response, build_digest_md5_sasl_payload, parse_digest_challenge,
+        build_digest_md5_first_response, build_digest_md5_response, build_digest_md5_rspauth,
+        build_digest_md5_sasl_payload, parse_digest_challenge, verify_digest_md5_rspauth,
         SaslChallengeAction,
     };
     use base64::engine::general_purpose::STANDARD as B64;
@@ -20,48 +21,65 @@ fn test_digest_md5_rfc2831_vector() {
         "imap/elwood.innosoft.com",
     );
     assert_eq!(resp, "d388dad90d4bbd760a152321f2143af7");
+    let rfc_rspauth = build_digest_md5_rspauth(
+        "chris",
+        "secret",
+        "elwood.innosoft.com",
+        "OA6MG9tEQGm2hh",
+        "OA6MHXh6VqTrRk",
+        "00000001",
+        "auth",
+        "imap/elwood.innosoft.com",
+    );
+    assert_eq!(rfc_rspauth, "ea40f60335c427b5527b84dbabcdfffd");
 
     let ch = r#"realm="example.com",nonce="abc123",qop="auth,auth-conf",charset=utf-8,algorithm=md5-sess"#;
     let ch_b64 = B64.encode(ch.as_bytes());
-    match build_digest_md5_sasl_payload("u1", "pw", "example.com", &ch_b64, "cnonce123")
-        .unwrap()
-    {
-        SaslChallengeAction::Response(encoded) => {
-            let decoded = String::from_utf8(B64.decode(encoded.as_bytes()).unwrap()).unwrap();
-            let params = parse_digest_challenge(&decoded);
-            assert_eq!(params.get("username").map(String::as_str), Some("u1"));
-            assert_eq!(params.get("realm").map(String::as_str), Some("example.com"));
-            assert_eq!(params.get("nonce").map(String::as_str), Some("abc123"));
-            assert_eq!(params.get("cnonce").map(String::as_str), Some("cnonce123"));
-            assert_eq!(params.get("qop").map(String::as_str), Some("auth"));
-            assert_eq!(params.get("nc").map(String::as_str), Some("00000001"));
-            assert_eq!(
-                params.get("digest-uri").map(String::as_str),
-                Some("xmpp/example.com")
-            );
-            let expected = build_digest_md5_response(
-                "u1",
-                "pw",
-                "example.com",
-                "abc123",
-                "cnonce123",
-                "00000001",
-                "auth",
-                "xmpp/example.com",
-            );
-            assert_eq!(
-                params.get("response").map(String::as_str),
-                Some(expected.as_str())
-            );
-        }
-        SaslChallengeAction::EmptyResponse => panic!("Expected digest response"),
-    }
-
-    let rspauth_b64 = B64.encode(b"rspauth=ea40f60335c427b5527b84dbabcdfffd");
+    let (encoded, pending) =
+        build_digest_md5_first_response("u1", "pw", "example.com", &ch_b64, "cnonce123").unwrap();
+    let decoded = String::from_utf8(B64.decode(encoded.as_bytes()).unwrap()).unwrap();
+    let params = parse_digest_challenge(&decoded);
+    assert_eq!(params.get("username").map(String::as_str), Some("u1"));
+    assert_eq!(params.get("realm").map(String::as_str), Some("example.com"));
+    assert_eq!(params.get("nonce").map(String::as_str), Some("abc123"));
+    assert_eq!(params.get("cnonce").map(String::as_str), Some("cnonce123"));
+    assert_eq!(params.get("qop").map(String::as_str), Some("auth"));
+    assert_eq!(params.get("nc").map(String::as_str), Some("00000001"));
     assert_eq!(
-        build_digest_md5_sasl_payload("u1", "pw", "example.com", &rspauth_b64, "cnonce123")
-            .unwrap(),
-        SaslChallengeAction::EmptyResponse
+        params.get("digest-uri").map(String::as_str),
+        Some("xmpp/example.com")
+    );
+    let expected = build_digest_md5_response(
+        "u1",
+        "pw",
+        "example.com",
+        "abc123",
+        "cnonce123",
+        "00000001",
+        "auth",
+        "xmpp/example.com",
+    );
+    assert_eq!(
+        params.get("response").map(String::as_str),
+        Some(expected.as_str())
+    );
+    assert!(matches!(
+        build_digest_md5_sasl_payload("u1", "pw", "example.com", &ch_b64, "cnonce123").unwrap(),
+        SaslChallengeAction::Response(_)
+    ));
+
+    // Step 2 verifies rspauth cryptographically; step 1 rejects a challenge without nonce.
+    let valid_rspauth_b64 = B64.encode(format!("rspauth={}", pending.expected_rspauth()));
+    assert!(verify_digest_md5_rspauth(&valid_rspauth_b64, &pending).is_ok());
+    let wrong_rspauth_b64 = B64.encode(b"rspauth=00000000000000000000000000000000");
+    assert!(verify_digest_md5_rspauth(&wrong_rspauth_b64, &pending).is_err());
+    assert!(
+        build_digest_md5_first_response("u1", "pw", "example.com", &valid_rspauth_b64, "cnonce123")
+            .is_err()
+    );
+    assert!(
+        build_digest_md5_sasl_payload("u1", "pw", "example.com", &valid_rspauth_b64, "cnonce123")
+            .is_err()
     );
 }
 
@@ -97,7 +115,8 @@ fn test_xmpp_ws_url_from_session_servers() {
         Some("wss://xmpp.example.com/ws-xmpp")
     );
 
-    let ws_plain = ServersResponse {
+    // Non-loopback host with secure=false must be rejected (AUTH-03).
+    let ws_plain_remote = ServersResponse {
         xmpp: Some(XmppServerResponse {
             endpoints: vec![EndpointResponse {
                 host: Some("local.test".to_string()),
@@ -111,9 +130,26 @@ fn test_xmpp_ws_url_from_session_servers() {
         }),
         ..Default::default()
     };
+    assert_eq!(xmpp_ws_url(&ws_plain_remote), None);
+
+    // Loopback host with secure=false is allowed for local tests/--demo.
+    let ws_plain_loopback = ServersResponse {
+        xmpp: Some(XmppServerResponse {
+            endpoints: vec![EndpointResponse {
+                host: Some("127.0.0.1:8080".to_string()),
+                port: Some(8080),
+                url: Some("/ws/".to_string()),
+                protocol: Some("WS".to_string()),
+                secure: false,
+                ..Default::default()
+            }],
+            password: String::new(),
+        }),
+        ..Default::default()
+    };
     assert_eq!(
-        xmpp_ws_url(&ws_plain).as_deref(),
-        Some("ws://local.test/ws/")
+        xmpp_ws_url(&ws_plain_loopback).as_deref(),
+        Some("ws://127.0.0.1:8080/ws/")
     );
 
     let http_sec = ServersResponse {
@@ -138,7 +174,7 @@ fn test_xmpp_ws_url_from_session_servers() {
     let tcp_only = ServersResponse {
         xmpp: Some(XmppServerResponse {
             endpoints: vec![EndpointResponse {
-                host: Some("tcp.corp.ru".to_string()),
+                host: Some("tcp.example.com".to_string()),
                 protocol: Some("TCP".to_string()),
                 secure: true,
                 ..Default::default()

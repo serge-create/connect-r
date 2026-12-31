@@ -1,7 +1,8 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, Once};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Once, OnceLock};
+use std::time::Instant;
 
 use tracing::{debug, warn};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
@@ -20,6 +21,8 @@ pub fn set_logging_enabled(enabled: bool) {
 pub fn logs_dir_for_data_dir(data_dir: &Path) -> PathBuf {
     data_dir.join("logs")
 }
+
+pub use connect_core::apply_owner_only_dacl;
 
 struct RotatingSessionLog {
     logs_dir: PathBuf,
@@ -43,6 +46,7 @@ impl RotatingSessionLog {
     fn ensure_open(&mut self) -> Option<&mut std::fs::File> {
         if self.file.is_none() {
             let _ = std::fs::create_dir_all(&self.logs_dir);
+            let _ = apply_owner_only_dacl(&self.logs_dir);
             let path = self.logs_dir.join(&self.base_name);
             self.written_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
             self.file = std::fs::OpenOptions::new()
@@ -50,6 +54,9 @@ impl RotatingSessionLog {
                 .append(true)
                 .open(&path)
                 .ok();
+            if self.file.is_some() {
+                let _ = apply_owner_only_dacl(&path);
+            }
         }
         self.file.as_mut()
     }
@@ -189,6 +196,7 @@ pub fn init_logging_and_crash_hook(data_dir: &Path, initial_enabled: bool) {
     set_logging_enabled(initial_enabled);
     let logs_dir = logs_dir_for_data_dir(data_dir);
     let _ = std::fs::create_dir_all(&logs_dir);
+    let _ = apply_owner_only_dacl(&logs_dir);
     prune_old_session_logs(&logs_dir, MAX_LOG_SESSIONS.saturating_sub(1));
 
     let base_name = format!("{}.log", chrono::Local::now().format("%Y-%m-%d %H-%M-%S"));
@@ -211,6 +219,7 @@ pub fn init_logging_and_crash_hook(data_dir: &Path, initial_enabled: bool) {
     let crash_dir = logs_dir;
     std::panic::set_hook(Box::new(move |info| {
         let _ = std::fs::create_dir_all(&crash_dir);
+        let _ = apply_owner_only_dacl(&crash_dir);
         let crash_path = crash_dir.join("crash.log");
         let ts = chrono::Local::now().to_rfc3339();
         let thread_name = std::thread::current()
@@ -237,6 +246,7 @@ pub fn init_logging_and_crash_hook(data_dir: &Path, initial_enabled: bool) {
             .append(true)
             .open(&crash_path)
             .and_then(|mut f| f.write_all(entry.as_bytes()));
+        let _ = apply_owner_only_dacl(&crash_path);
         let _ = std::io::stderr().write_all(entry.as_bytes());
     }));
 }
@@ -301,11 +311,30 @@ pub fn update_smoothed_chat_bg(ui: &crate::MainWindow, dark: bool, scale_factor:
 
 pub struct TrayHandle {
     _tray: TrayIcon,
+    notify_item: MenuItem,
+}
+
+impl TrayHandle {
+    pub fn update_notifications_label(&self, popup: bool, sound: bool) {
+        self.notify_item
+            .set_text(tray_notifications_menu_label(popup, sound));
+    }
+}
+
+/// Returns the dynamic tray quick-toggle label per contract (`4.7`):
+/// `"Включить уведомления"` iff BOTH popup AND sound are off; otherwise `"Отключить уведомления"`.
+pub fn tray_notifications_menu_label(popup: bool, sound: bool) -> &'static str {
+    if !popup && !sound {
+        "Включить уведомления"
+    } else {
+        "Отключить уведомления"
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub enum TrayAction {
     Show,
+    ToggleNotifications,
     Quit,
 }
 
@@ -322,14 +351,21 @@ pub fn init_windows_app_identity() {
     }
 }
 
-pub fn init_tray<F>(on_action: F) -> Option<TrayHandle>
+pub fn init_tray<F>(initial_popup: bool, initial_sound: bool, on_action: F) -> Option<TrayHandle>
 where
     F: Fn(TrayAction) + Send + Sync + 'static,
 {
     let menu = Menu::new();
     let show_item = MenuItem::with_id("show", "Открыть Коннект-Р", true, None);
+    let notify_item = MenuItem::with_id(
+        "toggle_notifications",
+        tray_notifications_menu_label(initial_popup, initial_sound),
+        true,
+        None,
+    );
     let quit_item = MenuItem::with_id("quit", "Выход", true, None);
     let _ = menu.append(&show_item);
+    let _ = menu.append(&notify_item);
     let _ = menu.append(&quit_item);
 
     let icon = make_brand_icon();
@@ -353,6 +389,7 @@ where
         while let Ok(ev) = rx.recv() {
             match ev.id.0.as_str() {
                 "show" => cb_menu(TrayAction::Show),
+                "toggle_notifications" => cb_menu(TrayAction::ToggleNotifications),
                 "quit" => {
                     cb_menu(TrayAction::Quit);
                     break;
@@ -381,7 +418,10 @@ where
         }
     });
 
-    Some(TrayHandle { _tray: tray })
+    Some(TrayHandle {
+        _tray: tray,
+        notify_item,
+    })
 }
 
 fn make_brand_icon() -> Icon {
@@ -505,19 +545,110 @@ pub fn minimize_to_tray_enabled() -> bool {
     MINIMIZE_TO_TRAY.load(Ordering::Relaxed)
 }
 
+/// Synthesizes a short, pleasant two-note notification chime (C6 -> E6 soft bell) as mono f32 PCM.
+/// 100% original waveform — zero proprietary audio files required.
+pub fn synthesize_chime_samples(sample_rate: u32) -> Vec<f32> {
+    let sr = sample_rate.max(8_000) as f32;
+    let total_samples = (sr * 0.27) as usize;
+    let note2_start = (sr * 0.085) as usize;
+    let mut out = Vec::with_capacity(total_samples);
+
+    let f1 = 1046.50_f32; // C6
+    let f2 = 1318.51_f32; // E6
+
+    for i in 0..total_samples {
+        let t1 = i as f32 / sr;
+        let env1 = if t1 < 0.008 {
+            t1 / 0.008
+        } else {
+            (-16.0 * (t1 - 0.008)).exp()
+        };
+        let s1 = ((2.0 * std::f32::consts::PI * f1 * t1).sin() * 0.75
+            + (2.0 * std::f32::consts::PI * (f1 * 2.0) * t1).sin() * 0.25)
+            * env1
+            * 0.18;
+
+        let s2 = if i >= note2_start {
+            let t2 = (i - note2_start) as f32 / sr;
+            let env2 = if t2 < 0.008 {
+                t2 / 0.008
+            } else {
+                (-11.0 * (t2 - 0.008)).exp()
+            };
+            ((2.0 * std::f32::consts::PI * f2 * t2).sin() * 0.80
+                + (2.0 * std::f32::consts::PI * (f2 * 2.0) * t2).sin() * 0.20)
+                * env2
+                * 0.20
+        } else {
+            0.0
+        };
+
+        // Smooth fade-out on final 15 ms to prevent click
+        let rem = total_samples - 1 - i;
+        let tail = (sr * 0.015) as usize;
+        let tail_gain = if rem < tail && tail > 0 {
+            rem as f32 / tail as f32
+        } else {
+            1.0
+        };
+        out.push(((s1 + s2) * tail_gain).clamp(-1.0, 1.0));
+    }
+    out
+}
+
+const CHIME_COOLDOWN_MS: u64 = 800;
+static CHIME_EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_CHIME_MS: AtomicU64 = AtomicU64::new(0);
+
+/// Atomically claims a notification chime slot if at least `cooldown_ms` elapsed since the last
+/// claimed slot (prevents unbounded thread/WASAPI stream storms during message bursts).
+fn try_claim_chime_slot(last_ms: &AtomicU64, now_ms: u64, cooldown_ms: u64) -> bool {
+    let mut prev = last_ms.load(Ordering::Relaxed);
+    loop {
+        if prev != 0 && now_ms.saturating_sub(prev) < cooldown_ms {
+            return false;
+        }
+        match last_ms.compare_exchange_weak(prev, now_ms, Ordering::AcqRel, Ordering::Relaxed) {
+            Ok(_) => return true,
+            Err(actual) => prev = actual,
+        }
+    }
+}
+
 pub fn play_notification_chime() {
     if !SOUND_ENABLED.load(Ordering::Relaxed) {
         return;
     }
-    #[cfg(windows)]
-    {
-        extern "system" {
-            fn MessageBeep(u_type: u32) -> i32;
-        }
-        std::thread::spawn(|| unsafe {
-            let _ = MessageBeep(0x0000_0040);
-        });
+    let epoch = CHIME_EPOCH.get_or_init(Instant::now);
+    // Offset by +1 so initial `0` sentinel in `LAST_CHIME_MS` never collides with t=0 ms.
+    let now_ms = epoch.elapsed().as_millis().min(u128::from(u64::MAX - 1)) as u64 + 1;
+    if !try_claim_chime_slot(&LAST_CHIME_MS, now_ms, CHIME_COOLDOWN_MS) {
+        return;
     }
+    std::thread::spawn(|| {
+        const SAMPLE_RATE: u32 = 44_100;
+        let played = (|| -> Result<(), String> {
+            let (_stream, handle) =
+                rodio::OutputStream::try_default().map_err(|e| e.to_string())?;
+            let sink = rodio::Sink::try_new(&handle).map_err(|e| e.to_string())?;
+            let samples = synthesize_chime_samples(SAMPLE_RATE);
+            let source = rodio::buffer::SamplesBuffer::new(1, SAMPLE_RATE, samples);
+            sink.append(source);
+            sink.sleep_until_end();
+            Ok(())
+        })();
+        if played.is_err() {
+            #[cfg(windows)]
+            {
+                extern "system" {
+                    fn MessageBeep(u_type: u32) -> i32;
+                }
+                unsafe {
+                    let _ = MessageBeep(0x0000_0040);
+                }
+            }
+        }
+    });
 }
 
 #[cfg(windows)]
@@ -619,8 +750,61 @@ mod win_taskbar {
         CreateBitmap, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
     };
     use windows_sys::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_APARTMENTTHREADED,
     };
+
+    pub(super) const S_OK_HR: i32 = 0;
+    pub(super) const S_FALSE_HR: i32 = 1;
+    pub(super) const RPC_E_CHANGED_MODE_HR: i32 = 0x8001_0106u32 as i32;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum ComInitOutcome {
+        InitializedNeedUninit,
+        AlreadyInitializedDifferentMode,
+        Failed(i32),
+    }
+
+    pub(super) fn classify_com_init_hr(hr: i32) -> ComInitOutcome {
+        if hr == S_OK_HR || hr == S_FALSE_HR {
+            ComInitOutcome::InitializedNeedUninit
+        } else if hr == RPC_E_CHANGED_MODE_HR {
+            ComInitOutcome::AlreadyInitializedDifferentMode
+        } else {
+            ComInitOutcome::Failed(hr)
+        }
+    }
+
+    /// RAII guard balancing `CoInitializeEx` with `CoUninitialize` strictly on
+    /// `S_OK` / `S_FALSE` (never on `RPC_E_CHANGED_MODE` or failure).
+    pub(super) struct ComApartmentGuard {
+        should_uninit: bool,
+    }
+
+    impl ComApartmentGuard {
+        pub(super) fn init_sta() -> Option<Self> {
+            let hr = unsafe { CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32) };
+            match classify_com_init_hr(hr) {
+                ComInitOutcome::InitializedNeedUninit => Some(Self {
+                    should_uninit: true,
+                }),
+                ComInitOutcome::AlreadyInitializedDifferentMode => Some(Self {
+                    should_uninit: false,
+                }),
+                ComInitOutcome::Failed(_) => None,
+            }
+        }
+    }
+
+    impl Drop for ComApartmentGuard {
+        fn drop(&mut self) {
+            if self.should_uninit {
+                unsafe {
+                    CoUninitialize();
+                }
+            }
+        }
+    }
     use windows_sys::Win32::System::Threading::GetCurrentProcessId;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CreateIconIndirect, DestroyIcon, EnumWindows, GetWindow, GetWindowThreadProcessId,
@@ -780,7 +964,11 @@ mod win_taskbar {
                 ptr::null_mut(),
                 0,
             );
-            if color_bmp.is_null() || bits.is_null() {
+            if color_bmp.is_null() {
+                return None;
+            }
+            if bits.is_null() {
+                let _ = DeleteObject(color_bmp);
                 return None;
             }
             ptr::copy_nonoverlapping(bgra.as_ptr(), bits as *mut u8, bgra.len());
@@ -811,7 +999,9 @@ mod win_taskbar {
             if hwnd.is_null() {
                 return;
             }
-            let _ = CoInitializeEx(ptr::null(), COINIT_APARTMENTTHREADED as u32);
+            let Some(_com_guard) = ComApartmentGuard::init_sta() else {
+                return;
+            };
             let mut obj: *mut c_void = ptr::null_mut();
             let hr = CoCreateInstance(
                 &CLSID_TASKBAR_LIST,
@@ -1037,12 +1227,120 @@ pub fn is_workstation_locked_or_screensaver() -> bool {
     }
 }
 
-/// Pure decision helper for Auto-Away polling timer.
-pub fn should_be_auto_away(auto_away_minutes: i32, idle_secs: u64, locked: bool) -> bool {
-    if auto_away_minutes <= 0 {
-        return false;
+/// Pure decision helper for Auto-Away polling timer (`2.13`):
+/// - Idle trigger fires when `auto_away_minutes > 0 && idle_secs >= auto_away_minutes * 60`.
+/// - Lock trigger fires when `away_on_screen_lock && locked` (even if `auto_away_minutes <= 0`!).
+/// - Returns `true` on OR (`idle || lock`), and `false` only on AND (`!idle && !lock`).
+pub fn should_be_auto_away(
+    auto_away_minutes: i32,
+    away_on_screen_lock: bool,
+    idle_secs: u64,
+    locked: bool,
+) -> bool {
+    let idle_triggered = auto_away_minutes > 0
+        && idle_secs >= (auto_away_minutes as u64).saturating_mul(60);
+    let lock_triggered = away_on_screen_lock && locked;
+    idle_triggered || lock_triggered
+}
+
+/// Resolves the app's media cache root (`CONNECT_MEDIA_DIR` or `<data_dir>\media`).
+pub fn default_media_cache_dir() -> PathBuf {
+    std::env::var("CONNECT_MEDIA_DIR")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| connect_core::default_data_dir().join("media"))
+}
+
+const CACHE_SUBDIRS: &[&str] = &["avatars", "previews", "clipboard"];
+
+fn dir_size_recursive(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let p = entry.path();
+        if ft.is_file() {
+            if let Ok(meta) = entry.metadata() {
+                total = total.saturating_add(meta.len());
+            }
+        } else if ft.is_dir() {
+            total = total.saturating_add(dir_size_recursive(&p));
+        }
     }
-    locked || idle_secs >= (auto_away_minutes as u64).saturating_mul(60)
+    total
+}
+
+/// Computes total disk bytes used by `media/{avatars,previews,clipboard}`.
+pub fn compute_media_cache_bytes(media_dir: &Path) -> u64 {
+    CACHE_SUBDIRS
+        .iter()
+        .map(|sub| dir_size_recursive(&media_dir.join(sub)))
+        .fold(0u64, u64::saturating_add)
+}
+
+/// Clears cached files inside `media/{avatars,previews,clipboard}` without touching
+/// `downloads` or `connect.db`. Skips symlinks/junctions. Returns approximate bytes freed.
+pub fn clear_media_cache(media_dir: &Path) -> Result<u64, String> {
+    let mut freed = 0u64;
+    for sub in CACHE_SUBDIRS {
+        let dir = media_dir.join(sub);
+        if !dir.exists() {
+            continue;
+        }
+        if std::fs::symlink_metadata(&dir)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let entries = std::fs::read_dir(&dir)
+            .map_err(|e| format!("Не удалось прочитать папку кэша {}: {e}", dir.display()))?;
+        for entry in entries.flatten() {
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let p = entry.path();
+            if ft.is_file() {
+                let sz = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                if std::fs::remove_file(&p).is_ok() {
+                    freed = freed.saturating_add(sz);
+                }
+            } else if ft.is_dir() {
+                let sz = dir_size_recursive(&p);
+                if std::fs::remove_dir_all(&p).is_ok() {
+                    freed = freed.saturating_add(sz);
+                }
+            }
+        }
+    }
+    Ok(freed)
+}
+
+/// Formats byte counts in Russian with comma decimal separator (`0 Б`, `12,4 КБ`, `3,8 МБ`, `1,25 ГБ`).
+pub fn format_cache_size_ru(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = 1024.0 * 1024.0;
+    const GB: f64 = 1024.0 * 1024.0 * 1024.0;
+    if bytes < 1024 {
+        format!("{bytes} Б")
+    } else if (bytes as f64) < MB {
+        format!("{:.1} КБ", bytes as f64 / KB).replace('.', ",")
+    } else if (bytes as f64) < GB {
+        format!("{:.1} МБ", bytes as f64 / MB).replace('.', ",")
+    } else {
+        format!("{:.2} ГБ", bytes as f64 / GB).replace('.', ",")
+    }
 }
 
 /// Resolves default downloads directory: `SHGetKnownFolderPath(FOLDERID_Downloads)` + `\1C-Connect`
@@ -1139,23 +1437,19 @@ pub fn apply_window_dark_titlebar_for_hwnd(hwnd: isize, dark: bool) {
     }
 }
 
-/// Applies dark/light titlebar attribute to the current process's main window.
-pub fn apply_window_dark_titlebar_by_title(title: &str, dark: bool) {
+/// Applies dark/light titlebar attribute to the current process's main window
+/// (never matching foreign processes' windows via `FindWindowW`).
+pub fn apply_window_dark_titlebar_by_title(_title: &str, dark: bool) {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW;
-        let mut hwnd = win_taskbar::find_own_main_hwnd();
-        if hwnd.is_null() {
-            let title_w: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-            hwnd = unsafe { FindWindowW(std::ptr::null(), title_w.as_ptr()) };
-        }
+        let hwnd = win_taskbar::find_own_main_hwnd_including_hidden();
         if !hwnd.is_null() {
             apply_window_dark_titlebar_for_hwnd(hwnd as isize, dark);
         }
     }
     #[cfg(not(windows))]
     {
-        let _ = (title, dark);
+        let _ = (_title, dark);
     }
 }
 
@@ -1386,21 +1680,73 @@ pub fn update_taskbar_unread_badge(unread: i32) {
 }
 
 /// Formats the raw command-line argument for `explorer.exe` so paths containing
-/// spaces or commas are quoted cleanly: `/select,"<path>"`.
+/// spaces or commas are quoted cleanly: `/select,"<path>"`, stripping quotes,
+/// control characters (`\r`/`\n`/`\0`), and trailing backslashes that would escape
+/// the closing quote (`\"`), while preserving the single trailing `\` on bare drive
+/// roots such as `C:\`.
 fn format_explorer_select_arg(path: &Path) -> String {
-    let clean = path.display().to_string().replace('"', "");
-    format!("/select,\"{clean}\"")
+    let clean: String = path
+        .display()
+        .to_string()
+        .chars()
+        .filter(|&c| c != '"' && !c.is_control())
+        .collect();
+    let trimmed = clean.trim_end_matches('\\');
+    let normalized = if trimmed.len() == 2
+        && trimmed.as_bytes()[0].is_ascii_alphabetic()
+        && trimmed.as_bytes()[1] == b':'
+        && clean.len() > trimmed.len()
+    {
+        format!("{trimmed}\\")
+    } else {
+        trimmed.to_string()
+    };
+    format!("/select,\"{normalized}\"")
 }
 
-/// Reveals `path` in Windows Explorer (with the file selected), using `raw_arg`
-/// so paths containing commas or spaces do not break `/select,`.
+/// Resolves the absolute path to `%SystemRoot%\explorer.exe` via `GetWindowsDirectoryW`
+/// so launching Explorer can never be hijacked by a decoy `explorer.exe` in CWD or the
+/// executable directory.
+#[cfg(windows)]
+fn resolve_explorer_exe_path() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
+
+    let mut buf = vec![0u16; 260];
+    let len = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+    if len == 0 {
+        return None;
+    }
+    if len >= buf.len() {
+        buf.resize(len + 1, 0);
+        let len2 = unsafe { GetWindowsDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if len2 == 0 || len2 >= buf.len() {
+            return None;
+        }
+        buf.truncate(len2);
+    } else {
+        buf.truncate(len);
+    }
+    let candidate = PathBuf::from(std::ffi::OsString::from_wide(&buf)).join("explorer.exe");
+    if candidate.is_absolute() {
+        Some(candidate)
+    } else {
+        None
+    }
+}
+
+/// Reveals `path` in Windows Explorer (with the file selected), using the resolved
+/// `%SystemRoot%\explorer.exe` binary and `raw_arg` so paths containing commas or
+/// spaces do not break `/select,`.
 pub fn reveal_in_explorer(path: &Path) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("explorer.exe")
-            .raw_arg(format_explorer_select_arg(path))
-            .spawn();
+        if let Some(explorer_exe) = resolve_explorer_exe_path() {
+            let _ = std::process::Command::new(explorer_exe)
+                .raw_arg(format_explorer_select_arg(path))
+                .spawn();
+        }
     }
     #[cfg(not(windows))]
     {
@@ -1500,6 +1846,20 @@ mod tests {
             format_explorer_select_arg(injected),
             r#"/select,"C:\tmp\badname,1.txt""#
         );
+
+        // Bare drive root preserves its single trailing backslash, while nested dirs trim it
+        assert_eq!(
+            format_explorer_select_arg(Path::new(r"C:\")),
+            r#"/select,"C:\""#
+        );
+        assert_eq!(
+            format_explorer_select_arg(Path::new(r"D:\\\")),
+            r#"/select,"D:\""#
+        );
+        assert_eq!(
+            format_explorer_select_arg(Path::new(r"C:\tmp\dir\")),
+            r#"/select,"C:\tmp\dir""#
+        );
     }
 
     #[test]
@@ -1546,11 +1906,66 @@ mod tests {
 
     #[test]
     fn auto_away_threshold_and_lock_rules() {
-        assert!(!should_be_auto_away(-1, 9999, true));
-        assert!(!should_be_auto_away(0, 9999, true));
-        assert!(!should_be_auto_away(5, 299, false));
-        assert!(should_be_auto_away(5, 300, false));
-        assert!(should_be_auto_away(5, 0, true));
+        // Both off -> never auto-away
+        assert!(!should_be_auto_away(-1, false, 9999, true));
+        assert!(!should_be_auto_away(0, false, 9999, true));
+        // Idle off + lock ON -> triggers ONLY on lock
+        assert!(!should_be_auto_away(-1, true, 9999, false));
+        assert!(should_be_auto_away(-1, true, 0, true));
+        // Idle ON + lock off -> triggers ONLY on idle threshold
+        assert!(!should_be_auto_away(5, false, 299, true));
+        assert!(should_be_auto_away(5, false, 300, false));
+        // Both ON -> OR to enter away, AND to return online
+        assert!(!should_be_auto_away(5, true, 299, false));
+        assert!(should_be_auto_away(5, true, 300, false));
+        assert!(should_be_auto_away(5, true, 0, true));
+    }
+
+    #[test]
+    fn tray_notifications_label_and_chime_pcm_and_cache_ops() {
+        assert_eq!(tray_notifications_menu_label(false, false), "Включить уведомления");
+        assert_eq!(tray_notifications_menu_label(true, false), "Отключить уведомления");
+        assert_eq!(tray_notifications_menu_label(false, true), "Отключить уведомления");
+        assert_eq!(tray_notifications_menu_label(true, true), "Отключить уведомления");
+
+        let pcm = synthesize_chime_samples(44_100);
+        assert!(pcm.len() > 8_000);
+        assert!(pcm.iter().all(|s| s.is_finite() && *s >= -1.0 && *s <= 1.0));
+        assert!(pcm.iter().any(|s| s.abs() > 0.05));
+
+        let slot = AtomicU64::new(0);
+        assert!(try_claim_chime_slot(&slot, 1, 800));
+        assert!(!try_claim_chime_slot(&slot, 50, 800));
+        assert!(!try_claim_chime_slot(&slot, 800, 800));
+        assert!(try_claim_chime_slot(&slot, 801, 800));
+        assert!(!try_claim_chime_slot(&slot, 1200, 800));
+
+        assert_eq!(format_cache_size_ru(0), "0 Б");
+        assert_eq!(format_cache_size_ru(2048), "2,0 КБ");
+        assert_eq!(format_cache_size_ru(3 * 1024 * 1024), "3,0 МБ");
+
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!("connect_r_cache_test_{uniq}"));
+        std::fs::create_dir_all(root.join("avatars")).unwrap();
+        std::fs::create_dir_all(root.join("previews")).unwrap();
+        std::fs::create_dir_all(root.join("clipboard")).unwrap();
+        std::fs::create_dir_all(root.join("downloads")).unwrap();
+        std::fs::write(root.join("avatars/a.png"), vec![1u8; 1000]).unwrap();
+        std::fs::write(root.join("previews/p.jpg"), vec![2u8; 2500]).unwrap();
+        std::fs::write(root.join("clipboard/c.png"), vec![3u8; 500]).unwrap();
+        std::fs::write(root.join("downloads/keep.pdf"), vec![4u8; 9000]).unwrap();
+
+        assert_eq!(compute_media_cache_bytes(&root), 4000);
+        let freed = clear_media_cache(&root).unwrap();
+        assert_eq!(freed, 4000);
+        assert_eq!(compute_media_cache_bytes(&root), 0);
+        // downloads must remain untouched
+        assert!(root.join("downloads/keep.pdf").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -1622,6 +2037,294 @@ mod tests {
             "abcde"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn explorer_select_arg_strips_newlines_and_trailing_backslash() {
+        let with_crlf = Path::new("C:\\tmp\\dir\\file\r\nname.txt");
+        let arg = format_explorer_select_arg(with_crlf);
+        assert_eq!(arg, r#"/select,"C:\tmp\dir\filename.txt""#);
+        assert!(!arg.contains('\r') && !arg.contains('\n'));
+
+        let trailing_bs = Path::new(r"C:\tmp\folder\");
+        let arg_bs = format_explorer_select_arg(trailing_bs);
+        assert_eq!(arg_bs, r#"/select,"C:\tmp\folder""#);
+        assert!(
+            !arg_bs.ends_with(r#"\""#),
+            "argument must never end with escaped quote: {arg_bs}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn resolve_explorer_exe_path_points_to_system_root() {
+        let exe = resolve_explorer_exe_path().expect("explorer.exe path must resolve");
+        assert!(exe.is_absolute(), "explorer path must be absolute: {}", exe.display());
+        let sys_root = std::env::var("SystemRoot")
+            .or_else(|_| std::env::var("WINDIR"))
+            .unwrap_or_else(|_| r"C:\Windows".to_string())
+            .to_ascii_lowercase();
+        let exe_str = exe.to_string_lossy().to_ascii_lowercase();
+        assert!(
+            exe_str.starts_with(&sys_root) && exe_str.ends_with(r"\explorer.exe"),
+            "expected explorer.exe under {sys_root}, got {exe_str}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn com_apartment_guard_classifies_hr_and_balances_uninit() {
+        use windows_sys::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+
+        assert_eq!(
+            win_taskbar::classify_com_init_hr(win_taskbar::S_OK_HR),
+            win_taskbar::ComInitOutcome::InitializedNeedUninit
+        );
+        assert_eq!(
+            win_taskbar::classify_com_init_hr(win_taskbar::S_FALSE_HR),
+            win_taskbar::ComInitOutcome::InitializedNeedUninit
+        );
+        assert_eq!(
+            win_taskbar::classify_com_init_hr(win_taskbar::RPC_E_CHANGED_MODE_HR),
+            win_taskbar::ComInitOutcome::AlreadyInitializedDifferentMode
+        );
+        assert_eq!(
+            win_taskbar::classify_com_init_hr(-2147024882), // E_OUTOFMEMORY
+            win_taskbar::ComInitOutcome::Failed(-2147024882)
+        );
+
+        // On a fresh thread, repeated guard lifetimes must leave COM completely uninitialized
+        // so a subsequent CoInitializeEx returns S_OK (0), not S_FALSE (1).
+        std::thread::spawn(|| {
+            for _ in 0..5 {
+                let guard = win_taskbar::ComApartmentGuard::init_sta()
+                    .expect("STA init on fresh thread");
+                drop(guard);
+            }
+            win_taskbar::set_overlay_unread(1);
+            win_taskbar::set_overlay_unread(0);
+
+            let hr = unsafe {
+                CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32)
+            };
+            assert_eq!(
+                hr,
+                win_taskbar::S_OK_HR,
+                "COM apartment count leaked (expected S_OK=0 on fresh check, got {hr:#x})"
+            );
+            unsafe {
+                CoUninitialize();
+            }
+        })
+        .join()
+        .expect("COM guard thread panicked");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn apply_owner_only_dacl_protects_logs_dir_and_crash_log() {
+        use std::os::windows::ffi::OsStrExt;
+        use std::ptr;
+        use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows_sys::Win32::Security::{
+            AclSizeInformation, CreateWellKnownSid, EqualSid, GetAce, GetAclInformation,
+            GetFileSecurityW, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
+            GetTokenInformation, TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid,
+            ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, CONTAINER_INHERIT_ACE,
+            DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, SECURITY_MAX_SID_SIZE,
+            SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+        let uniq = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("connect_r_dacl_test_{uniq}"));
+        let logs = logs_dir_for_data_dir(&dir);
+        std::fs::create_dir_all(&logs).unwrap();
+        let crash_log = logs.join("crash.log");
+        std::fs::write(&crash_log, b"panic details").unwrap();
+
+        apply_owner_only_dacl(&logs).expect("apply_owner_only_dacl on logs dir");
+        apply_owner_only_dacl(&crash_log).expect("apply_owner_only_dacl on crash.log");
+
+        // Fetch current user SID into an aligned Vec<usize>
+        let mut token: HANDLE = ptr::null_mut();
+        assert_ne!(unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) }, 0);
+        let mut needed = 0u32;
+        unsafe {
+            let _ = GetTokenInformation(token, TokenUser, ptr::null_mut(), 0, &mut needed);
+        }
+        assert!((needed as usize) >= std::mem::size_of::<TOKEN_USER>());
+        let words = (needed as usize).div_ceil(std::mem::size_of::<usize>());
+        let mut tok_buf = vec![0usize; words];
+        let tok_bytes = std::mem::size_of_val(tok_buf.as_slice()) as u32;
+        assert_ne!(
+            unsafe {
+                GetTokenInformation(
+                    token,
+                    TokenUser,
+                    tok_buf.as_mut_ptr().cast(),
+                    tok_bytes,
+                    &mut needed,
+                )
+            },
+            0
+        );
+        let cur_sid = unsafe { (*(tok_buf.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+
+        let mut system_sid_buf = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut system_sid_len = std::mem::size_of_val(&system_sid_buf) as u32;
+        assert_ne!(
+            unsafe {
+                CreateWellKnownSid(
+                    WinLocalSystemSid,
+                    ptr::null_mut(),
+                    system_sid_buf.as_mut_ptr().cast(),
+                    &mut system_sid_len,
+                )
+            },
+            0
+        );
+        let mut admins_sid_buf = [0u64; (SECURITY_MAX_SID_SIZE as usize).div_ceil(8)];
+        let mut admins_sid_len = std::mem::size_of_val(&admins_sid_buf) as u32;
+        assert_ne!(
+            unsafe {
+                CreateWellKnownSid(
+                    WinBuiltinAdministratorsSid,
+                    ptr::null_mut(),
+                    admins_sid_buf.as_mut_ptr().cast(),
+                    &mut admins_sid_len,
+                )
+            },
+            0
+        );
+        let system_sid = system_sid_buf.as_mut_ptr().cast::<core::ffi::c_void>();
+        let admins_sid = admins_sid_buf.as_mut_ptr().cast::<core::ffi::c_void>();
+        let cur_is_system = unsafe { EqualSid(cur_sid, system_sid) != 0 };
+        let expected_ace_count = if cur_is_system { 2 } else { 3 };
+
+        for (target, expect_dir_inherit) in [(&logs, true), (&crash_log, false)] {
+            let path_w: Vec<u16> = target
+                .as_os_str()
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            let mut sd_len = 0u32;
+            unsafe {
+                let _ = GetFileSecurityW(
+                    path_w.as_ptr(),
+                    DACL_SECURITY_INFORMATION,
+                    ptr::null_mut(),
+                    0,
+                    &mut sd_len,
+                );
+            }
+            assert!(sd_len > 0, "expected non-empty security descriptor for {}", target.display());
+            let mut sd_buf = vec![0u8; sd_len as usize];
+            assert_ne!(
+                unsafe {
+                    GetFileSecurityW(
+                        path_w.as_ptr(),
+                        DACL_SECURITY_INFORMATION,
+                        sd_buf.as_mut_ptr().cast(),
+                        sd_len,
+                        &mut sd_len,
+                    )
+                },
+                0
+            );
+            let mut control: u16 = 0;
+            let mut rev: u32 = 0;
+            assert_ne!(
+                unsafe {
+                    GetSecurityDescriptorControl(sd_buf.as_mut_ptr().cast(), &mut control, &mut rev)
+                },
+                0
+            );
+            assert_ne!(
+                control & SE_DACL_PROTECTED,
+                0,
+                "DACL must be protected (no inherited parent ACEs) on {}",
+                target.display()
+            );
+
+            let mut dacl_present = 0i32;
+            let mut dacl: *mut ACL = ptr::null_mut();
+            let mut dacl_defaulted = 0i32;
+            assert_ne!(
+                unsafe {
+                    GetSecurityDescriptorDacl(
+                        sd_buf.as_mut_ptr().cast(),
+                        &mut dacl_present,
+                        &mut dacl,
+                        &mut dacl_defaulted,
+                    )
+                },
+                0
+            );
+            assert_ne!(dacl_present, 0);
+            assert!(!dacl.is_null());
+
+            let mut info: ACL_SIZE_INFORMATION = unsafe { std::mem::zeroed() };
+            assert_ne!(
+                unsafe {
+                    GetAclInformation(
+                        dacl,
+                        (&mut info as *mut ACL_SIZE_INFORMATION).cast(),
+                        std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+                        AclSizeInformation,
+                    )
+                },
+                0
+            );
+            assert_eq!(
+                info.AceCount, expected_ace_count,
+                "expected strictly {expected_ace_count} trusted ACEs (user + SYSTEM + Administrators) on {}",
+                target.display()
+            );
+
+            let expected_flags = if expect_dir_inherit {
+                (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) as u8
+            } else {
+                0u8
+            };
+            let mut saw_cur = false;
+            let mut saw_system = false;
+            let mut saw_admins = false;
+            for idx in 0..info.AceCount {
+                let mut ace_ptr: *mut core::ffi::c_void = ptr::null_mut();
+                assert_ne!(unsafe { GetAce(dacl, idx, &mut ace_ptr) }, 0);
+                let ace = unsafe { &*(ace_ptr as *const ACCESS_ALLOWED_ACE) };
+                assert_eq!(
+                    ace.Header.AceFlags,
+                    expected_flags,
+                    "unexpected ACE inheritance flags on {}",
+                    target.display()
+                );
+                let ace_sid = (&ace.SidStart as *const u32).cast::<core::ffi::c_void>();
+                let is_cur = unsafe { EqualSid(ace_sid as *mut _, cur_sid) != 0 };
+                let is_sys = unsafe { EqualSid(ace_sid as *mut _, system_sid) != 0 };
+                let is_adm = unsafe { EqualSid(ace_sid as *mut _, admins_sid) != 0 };
+                assert!(
+                    is_cur || is_sys || is_adm,
+                    "unexpected untrusted trustee SID in protected DACL on {}",
+                    target.display()
+                );
+                saw_cur |= is_cur;
+                saw_system |= is_sys;
+                saw_admins |= is_adm;
+            }
+            assert!(saw_cur && saw_system && saw_admins);
+        }
+
+        unsafe {
+            let _ = CloseHandle(token);
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

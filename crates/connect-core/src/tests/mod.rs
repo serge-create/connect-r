@@ -2,8 +2,10 @@ mod auth;
 mod basic;
 mod files;
 mod import_session;
+mod security_r1;
 mod storage;
 mod tickets;
+mod wave3;
 mod xmpp_ws;
 mod xmpp_xml;
 

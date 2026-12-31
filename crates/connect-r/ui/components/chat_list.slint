@@ -142,6 +142,52 @@ component ChatRow inherits Rectangle {
                             vertical-alignment: center;
                         }
 
+                        if root.item.has-birthday: VerticalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 16px;
+                                height: 16px;
+                                background: Theme.transparent-color;
+                                // Minimalist vector birthday cake icon (flame + candle + cake body)
+                                Path {
+                                    width: 14px;
+                                    height: 14px;
+                                    x: 1px;
+                                    y: 1px;
+                                    viewbox-width: 16;
+                                    viewbox-height: 16;
+                                    fill: Theme.accent-orange;
+                                    stroke: Theme.transparent-color;
+                                    // Flame
+                                    MoveTo { x: 8.0; y: 1.0; }
+                                    LineTo { x: 9.4; y: 3.2; }
+                                    LineTo { x: 8.0; y: 4.5; }
+                                    LineTo { x: 6.6; y: 3.2; }
+                                    Close {}
+                                    // Candle
+                                    MoveTo { x: 7.2; y: 4.8; }
+                                    LineTo { x: 8.8; y: 4.8; }
+                                    LineTo { x: 8.8; y: 7.4; }
+                                    LineTo { x: 7.2; y: 7.4; }
+                                    Close {}
+                                    // Cake top + base
+                                    MoveTo { x: 2.5; y: 7.6; }
+                                    LineTo { x: 13.5; y: 7.6; }
+                                    LineTo { x: 13.5; y: 14.2; }
+                                    LineTo { x: 2.5; y: 14.2; }
+                                    Close {}
+                                }
+                                Rectangle {
+                                    x: 3.5px;
+                                    y: 10.2px;
+                                    width: 9px;
+                                    height: 1.4px;
+                                    border-radius: 0.7px;
+                                    background: Theme.bg-list;
+                                }
+                            }
+                        }
+
                         if root.item.is-mobile: VerticalLayout {
                             alignment: center;
                             Rectangle {

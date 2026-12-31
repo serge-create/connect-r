@@ -23,11 +23,29 @@ pub(super) fn bind(ctx: &CallbackContext<'_>) {
                 });
             } else if idx == 6 {
                 if let Some(w) = weak.upgrade() {
-                    if w.get_settings_page() == 4 {
+                    let page = w.get_settings_page();
+                    if page == 4 {
                         c.send(AppCommand::LoadActiveSessions);
+                    } else if page == 5 {
+                        w.invoke_storage_page_opened();
                     }
                 }
             }
+        });
+    }
+    {
+        let c = controller.clone();
+        let m_rc = models.clone();
+        let weak = ui.as_weak();
+        ui.on_toggle_chat_notifications(move |enabled| {
+            let chat_id = m_rc.borrow().active_chat_key.clone();
+            if chat_id.is_empty() {
+                return;
+            }
+            if let Some(w) = weak.upgrade() {
+                w.set_chat_notifications_enabled(enabled);
+            }
+            c.send(AppCommand::SetConferenceNotifications { chat_id, enabled });
         });
     }
     {

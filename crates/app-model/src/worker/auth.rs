@@ -472,7 +472,12 @@ impl WorkerState {
 
     fn reset_in_memory_session_state(&mut self) {
         self.audio.stop();
-        self.media.clear_memory();
+        if let Ok(mut downloads) = self.active_downloads.lock() {
+            for (_, handle) in downloads.drain() {
+                handle.abort();
+            }
+        }
+        self.media.clear_all();
         self.own_agent_id.clear();
         self.own_session_id.clear();
         self.own_user_name.clear();
@@ -482,11 +487,17 @@ impl WorkerState {
         self.access_tickets = false;
         self.active_sessions_current = None;
         self.active_sessions_others.clear();
+        self.last_own_presence_sessions_refresh = None;
         self.all_chats.clear();
+        self.selected_client_line_id = None;
         self.support_lines.clear();
+        self.search_query.clear();
+        self.chat_search_query.clear();
         self.active_chat_key = None;
         self.active_messages.clear();
         self.active_pinned_messages.clear();
+        self.has_more_history.clear();
+        self.loading_history = false;
         self.presence.clear();
         self.typing_until.clear();
         self.composer_mode = ComposerMode::Normal;
@@ -496,12 +507,16 @@ impl WorkerState {
         self.fetched_ticket_ids.clear();
         self.tickets.clear();
         self.home_tickets.clear();
+        self.home_tickets_loaded = false;
+        self.ticket_system_data = connect_core::TicketSystemData::default();
         self.active_ticket_id = None;
     }
 
     pub(super) async fn force_logout_to_login(&mut self, message: Option<String>) {
         self.service.stop_realtime();
-        let _ = self.service.clear_local_session_only();
+        if let Err(err) = self.service.clear_local_session_and_cache() {
+            warn!(error = %err, "Failed to clear local session and cache during forced logout");
+        }
         self.reset_in_memory_session_state();
         self.set_connection(ConnectionState::Disconnected);
         self.emit_require_login(message).await;
@@ -510,7 +525,9 @@ impl WorkerState {
     pub(super) async fn cmd_logout(&mut self) {
         self.audio.stop();
         self.service.stop_realtime();
-        let _ = self.service.logout().await;
+        if let Err(err) = self.service.logout().await {
+            warn!(error = %err, "Failed to clear session during logout");
+        }
         self.reset_in_memory_session_state();
         self.set_connection(ConnectionState::Disconnected);
         self.emit_require_login(None).await;
@@ -545,6 +562,7 @@ impl WorkerState {
                         current: Some(cur.clone()),
                         others: self.active_sessions_others.clone(),
                         error: None,
+                        from_cache: false,
                     });
                 }
             }

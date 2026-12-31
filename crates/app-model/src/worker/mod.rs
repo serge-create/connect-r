@@ -190,6 +190,7 @@ struct WorkerState {
     auto_download_settings: AutoDownloadSettings,
     active_sessions_current: Option<ActiveSessionItem>,
     active_sessions_others: Vec<ActiveSessionItem>,
+    last_own_presence_sessions_refresh: Option<Instant>,
 
     all_chats: Vec<ChatSummary>,
     filter_tab: ChatFilterTab,
@@ -254,6 +255,7 @@ impl WorkerState {
             auto_download_settings: AutoDownloadSettings::default(),
             active_sessions_current: None,
             active_sessions_others: Vec::new(),
+            last_own_presence_sessions_refresh: None,
             all_chats: Vec::new(),
             filter_tab: ChatFilterTab::All,
             active_section: 4,
@@ -426,7 +428,10 @@ impl WorkerState {
             AppCommand::SetOwnPresence { presence } => {
                 self.auto_away_active = false;
                 self.own_presence = presence;
-                if let Err(e) = self.service.set_own_presence(presence.as_i32()) {
+                if let Err(e) = self
+                    .service
+                    .set_own_presence_with_auto(presence.as_i32(), false)
+                {
                     warn!(error = %e, "set_own_presence failed");
                 }
                 (self.sink)(AppEvent::OwnPresenceChanged(presence));
@@ -437,7 +442,10 @@ impl WorkerState {
                 self.auto_away_active = next_auto_flag;
                 if changed {
                     self.own_presence = next_presence;
-                    if let Err(e) = self.service.set_own_presence(next_presence.as_i32()) {
+                    if let Err(e) = self
+                        .service
+                        .set_own_presence_with_auto(next_presence.as_i32(), true)
+                    {
                         warn!(error = %e, "auto-away set_own_presence failed");
                     }
                     (self.sink)(AppEvent::OwnPresenceChanged(next_presence));
@@ -446,7 +454,17 @@ impl WorkerState {
             AppCommand::SetWindowFocused(focused) => {
                 self.window_focused = focused;
             }
-            AppCommand::RunHostDiagnostics => self.cmd_run_host_diagnostics(),
+            AppCommand::SetConferenceNotifications { chat_id, enabled } => {
+                self.cmd_set_conference_notifications(chat_id, enabled)
+                    .await;
+            }
+            AppCommand::SetClientsPeriodDays(days) => {
+                self.cmd_set_clients_period_days(days).await;
+            }
+            AppCommand::RunHostDiagnostics => self.cmd_run_host_diagnostics_for_login(None),
+            AppCommand::RunHostDiagnosticsForLogin { login } => {
+                self.cmd_run_host_diagnostics_for_login(login);
+            }
             AppCommand::LoadActiveSessions => self.cmd_load_active_sessions().await,
             AppCommand::TerminateSession { token } => self.cmd_terminate_session(token).await,
             AppCommand::TerminateAllOtherSessions => self.cmd_terminate_all_other_sessions().await,

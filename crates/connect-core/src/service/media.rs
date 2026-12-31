@@ -566,28 +566,13 @@ fn attachment_target(chat: &ChatSummary, session: &SessionState) -> (String, Str
 }
 
 
-pub(super) fn sanitize_path_segment(raw: &str, fallback: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .filter(|&c| !crate::models::is_bidi_control(c))
-        .map(|c| {
-            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
-                || c.is_control()
-            {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let trimmed = cleaned.trim().trim_matches('.');
-    if trimmed.is_empty() {
-        return fallback.to_string();
-    }
-    let upper = trimmed.to_ascii_uppercase();
-    let stem = upper.split('.').next().unwrap_or("");
-    if matches!(
-        stem,
+const MAX_PATH_SEGMENT_CHARS: usize = 120;
+const MAX_PRESERVED_EXT_CHARS: usize = 16;
+
+fn is_windows_reserved_stem(stem: &str) -> bool {
+    let upper = stem.trim().to_ascii_uppercase();
+    matches!(
+        upper.as_str(),
         "CON"
             | "PRN"
             | "AUX"
@@ -610,10 +595,88 @@ pub(super) fn sanitize_path_segment(raw: &str, fallback: &str) -> String {
             | "LPT7"
             | "LPT8"
             | "LPT9"
-    ) {
+    )
+}
+
+pub(super) fn sanitize_path_segment(raw: &str, fallback: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|&c| !crate::models::is_bidi_control(c))
+        .map(|c| {
+            if matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
+                || c.is_control()
+            {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let trimmed = cleaned
+        .trim()
+        .trim_matches(|c: char| c.is_whitespace() || c == '.');
+    if trimmed.is_empty() {
+        return fallback.to_string();
+    }
+
+    let first_component = trimmed.split('.').next().unwrap_or("");
+    let guarded = if is_windows_reserved_stem(first_component) {
         format!("_{trimmed}")
     } else {
-        trimmed.chars().take(120).collect()
+        trimmed.to_string()
+    };
+
+    // Preserve the final extension during truncation so long filenames like
+    // `<116 chars>.xll.pdf` or `<116 chars>.exe.<17 chars>` cannot be truncated
+    // into an inner extension like `.xll` or `.exe`.
+    let result = if let Some((stem, ext)) = guarded.rsplit_once('.') {
+        let ext_clean = ext.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+        if !stem.is_empty() && !ext_clean.is_empty() {
+            let ext_chars = ext_clean.chars().count();
+            let preserved_ext: String = if ext_chars <= MAX_PRESERVED_EXT_CHARS {
+                ext_clean.to_string()
+            } else {
+                // Truncate overlong extensions instead of dropping them, and replace
+                // whitespace with `_` so trimming cannot collapse it into a shorter/inner ext.
+                ext_clean
+                    .chars()
+                    .map(|c| if c.is_whitespace() { '_' } else { c })
+                    .take(MAX_PRESERVED_EXT_CHARS)
+                    .collect()
+            };
+            let preserved_ext_chars = preserved_ext.chars().count();
+            let max_stem_chars = MAX_PATH_SEGMENT_CHARS.saturating_sub(preserved_ext_chars + 1);
+            let truncated_stem: String = stem.chars().take(max_stem_chars).collect();
+            let trimmed_stem =
+                truncated_stem.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+            let safe_stem = if trimmed_stem.is_empty() {
+                "file"
+            } else {
+                trimmed_stem
+            };
+            format!("{safe_stem}.{preserved_ext}")
+        } else {
+            let truncated: String = guarded.chars().take(MAX_PATH_SEGMENT_CHARS).collect();
+            truncated
+                .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+                .to_string()
+        }
+    } else {
+        let truncated: String = guarded.chars().take(MAX_PATH_SEGMENT_CHARS).collect();
+        truncated
+            .trim_end_matches(|c: char| c.is_whitespace() || c == '.')
+            .to_string()
+    };
+
+    let final_clean = result.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+    if final_clean.is_empty() {
+        return fallback.to_string();
+    }
+    let final_first = final_clean.split('.').next().unwrap_or("");
+    if is_windows_reserved_stem(final_first) {
+        format!("_{final_clean}")
+    } else {
+        final_clean.to_string()
     }
 }
 

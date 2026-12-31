@@ -264,6 +264,8 @@ fn test_buhphone_xml_parsing_and_deleted_message_state() {
         unread_count: 0,
         pinned_position: None,
         xmpp_domain: None,
+        notifications_enabled: true,
+        birthday: None,
     };
     store.upsert_chats(&[chat]).unwrap();
     store

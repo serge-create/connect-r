@@ -1052,7 +1052,8 @@ impl WorkerState {
                             {
                                 use tokio::io::AsyncWriteExt;
                                 let req = format!(
-                                    "DELETE /v1/demo/ticket/file/?ticket_id={ticket_id}&file_id={file_id} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\n\r\n"
+                                    "DELETE /v1/demo/ticket/file/?ticket_id={ticket_id}&file_id={file_id} HTTP/1.1\r\nHost: {host}:{port}\r\nAuthorization: Bearer {}\r\nConnection: close\r\n\r\n",
+                                    crate::demo::DEMO_AUTH_TOKEN
                                 );
                                 let _ = sock.write_all(req.as_bytes()).await;
                                 let _ = sock.shutdown().await;

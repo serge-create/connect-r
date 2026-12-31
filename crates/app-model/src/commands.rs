@@ -122,7 +122,15 @@ pub enum AppCommand {
         away: bool,
     },
     SetWindowFocused(bool),
+    SetConferenceNotifications {
+        chat_id: String,
+        enabled: bool,
+    },
+    SetClientsPeriodDays(u32),
     RunHostDiagnostics,
+    RunHostDiagnosticsForLogin {
+        login: Option<String>,
+    },
     LoadActiveSessions,
     TerminateSession {
         token: String,

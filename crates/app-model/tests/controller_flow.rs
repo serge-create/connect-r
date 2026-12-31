@@ -748,7 +748,7 @@ fn client_lines_section_and_line_switching() {
     });
     assert!(collector.wait_for(Duration::from_secs(8), |e| matches!(
         e,
-        AppEvent::ClientLinesUpdated { lines, selected_line_name }
+        AppEvent::ClientLinesUpdated { lines, selected_line_name, has_provided_lines: true }
             if lines.len() == 3 && selected_line_name == "Портал"
     )));
 
@@ -769,7 +769,7 @@ fn client_lines_section_and_line_switching() {
     });
     assert!(collector.wait_for(Duration::from_secs(5), |e| matches!(
         e,
-        AppEvent::ClientLinesUpdated { lines, selected_line_name }
+        AppEvent::ClientLinesUpdated { lines, selected_line_name, has_provided_lines: true }
             if selected_line_name == "1С:Бухгалтерия"
                 && lines.iter().any(|l| l.id == "line-buh" && l.active)
                 && lines.iter().any(|l| l.id == "line-portal" && !l.active)
@@ -923,7 +923,7 @@ fn login_from_original_connect_session_flow() {
         &format!(
             "CREATE TABLE authData (userId TEXT, login TEXT, token TEXT, timeDelta INTEGER, rememberMe INTEGER);
              CREATE TABLE prefsGlobalData (apiUrl TEXT, noipApiUrl TEXT);
-             INSERT INTO authData VALUES ('u-me', 'ivanov@example.com', 'imported-demo-tok', 0, 1);
+             INSERT INTO authData VALUES ('u-me', 'ivanov@example.com', 'demo-token-valid', 0, 1);
              INSERT INTO prefsGlobalData VALUES ('{base_url}', '');"
         ),
         true,
@@ -1876,6 +1876,7 @@ fn wave2_host_diagnostics_devices_qr_auto_away_and_auto_download_flow() {
             current: Some(cur),
             others,
             error: None,
+            from_cache: false,
         } if cur.session_id == "demo-session-1"
             && cur.is_online
             && others.len() == 2

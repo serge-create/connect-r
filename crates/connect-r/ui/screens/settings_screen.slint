@@ -1,5 +1,5 @@
 import { Theme } from "../theme.slint";
-import { DeviceItemData } from "../types.slint";
+import { DeviceItemData, SettingsSearchState } from "../types.slint";
 import { Avatar } from "../components/avatar.slint";
 import { ToggleSwitch } from "../components/toggle_switch.slint";
 import { EditableTextInput } from "../components/editable_text_input.slint";
@@ -59,10 +59,13 @@ component SettingsCaretDownIcon inherits Path {
 
 component SettingsCard inherits Rectangle {
     in property <string> heading: "";
+    in property <bool> search-active: false;
+    in property <bool> search-match: true;
     border-radius: Theme.radius-md;
     background: Theme.bg-card;
-    border-width: 1px;
-    border-color: Theme.border-subtle;
+    border-width: (root.search-active && root.search-match) ? 1.5px : 1px;
+    border-color: (root.search-active && root.search-match) ? Theme.accent-blue : Theme.border-subtle;
+    opacity: (root.search-active && !root.search-match) ? 0.4 : 1.0;
     vertical-stretch: 0;
 
     VerticalLayout {
@@ -205,8 +208,14 @@ export component SettingsScreen inherits Rectangle {
     in-out property <bool> start-minimized: false;
     in-out property <int> auto-away-idx: 0;
     in-out property <bool> auto-away-menu-open: false;
+    in-out property <bool> away-on-screen-lock: false;
     in-out property <bool> logging-enabled: true;
     in property <string> logs-dir-display: "";
+    in property <bool> has-provided-lines: false;
+    in-out property <int> clients-period-idx: 2;
+    in-out property <bool> clients-period-menu-open: false;
+    in-out property <int> birthday-notify-idx: 4;
+    in-out property <bool> birthday-notify-menu-open: false;
     in property <bool> downloads-custom-mode: false;
     in property <string> downloads-dir-display: "";
     in-out property <int> auto-download-size-idx: 1;
@@ -215,9 +224,27 @@ export component SettingsScreen inherits Rectangle {
     in-out property <bool> auto-download-ticket: true;
     in-out property <bool> auto-download-personal: true;
     in-out property <bool> auto-download-group: true;
+    in property <string> cache-size-label: "Подсчёт…";
+    in property <bool> cache-busy: false;
+
+    // Settings sidebar search
+    in-out property <string> search-text: "";
+    in property <int> search-focus-seq: 0;
+    in property <SettingsSearchState> search-state: {
+        active: false,
+        any-visible: true,
+        p0: true, p1: true, p2: true, p3: true, p4: true, p5: true, p6: true,
+        card-appearance: true, card-general-main: true, card-auto-away: true,
+        card-connection: true, card-about: true, card-voice-speaker: true,
+        card-voice-mic: true, card-notifications: true, card-devices-this: true,
+        card-devices-other: true, card-devices-mobile: true, card-storage-auto: true,
+        card-storage-path: true, card-storage-cache: true, card-remote-code: true,
+        card-remote-auth: true, card-remote-status: true,
+    };
 
     // Active Devices
     in property <bool> is-online: false;
+    in property <bool> devices-from-cache: false;
     in property <string> current-device-name: "";
     in property <string> current-device-subtitle: "";
     in property <bool> devices-loading: false;
@@ -233,8 +260,11 @@ export component SettingsScreen inherits Rectangle {
     callback toggle-autostart(bool);
     callback toggle-start-minimized(bool);
     callback auto-away-changed(int);
+    callback toggle-away-on-screen-lock(bool);
     callback toggle-logging(bool);
     callback open-logs-folder();
+    callback clients-period-changed(int);
+    callback birthday-notify-changed(int);
     callback pick-downloads-dir();
     callback reset-downloads-dir();
     callback open-downloads-dir();
@@ -243,6 +273,9 @@ export component SettingsScreen inherits Rectangle {
     callback toggle-auto-download-ticket(bool);
     callback toggle-auto-download-personal(bool);
     callback toggle-auto-download-group(bool);
+    callback storage-page-opened();
+    callback request-clear-cache();
+    callback search-changed(string);
     callback open-check-hosts();
     callback devices-page-opened();
     callback refresh-devices();
@@ -251,6 +284,10 @@ export component SettingsScreen inherits Rectangle {
     callback open-qr-dialog();
     callback open-download-qr-dialog();
     callback request-logout();
+
+    changed search-focus-seq => {
+        search-inp.focus-input();
+    }
 
     property <length> nav-width: min(340px, root.width * 0.36);
     property <length> content-col-width: min(760px, max(280px, root.width - root.nav-width - Theme.space-5 * 2));
@@ -277,19 +314,74 @@ export component SettingsScreen inherits Rectangle {
                 padding-top: 0px;
                 spacing: 0px;
 
-                // Sidebar title header (replaces dead unimplemented search input)
+                // Sidebar search header (working Unicode category + card filter)
                 Rectangle {
                     height: Theme.header-height;
                     HorizontalLayout {
-                        padding-left: Theme.space-4;
-                        padding-right: Theme.space-4;
-                        Text {
-                            text: "Настройки";
-                            color: Theme.text-primary;
-                            font-family: Theme.font-family;
-                            font-size: Theme.font-lg;
-                            font-weight: 600;
-                            vertical-alignment: center;
+                        padding-left: Theme.space-3;
+                        padding-right: Theme.space-3;
+                        spacing: Theme.space-2;
+                        VerticalLayout {
+                            horizontal-stretch: 1;
+                            alignment: center;
+                            Rectangle {
+                                height: 34px;
+                                border-radius: Theme.radius-sm;
+                                background: Theme.bg-input;
+                                border-width: 1px;
+                                border-color: Theme.border-default;
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 6px;
+                                    spacing: 4px;
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 32px;
+                                        background: Theme.transparent-color;
+                                        if root.search-text == "": Text {
+                                            width: 100%;
+                                            height: 100%;
+                                            text: "Поиск по настройкам…";
+                                            color: Theme.text-muted;
+                                            font-family: Theme.font-family;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                        }
+                                        search-inp := EditableTextInput {
+                                            width: 100%;
+                                            height: 100%;
+                                            text <=> root.search-text;
+                                            font-size: Theme.font-sm;
+                                            edited => { root.search-changed(root.search-text); }
+                                        }
+                                    }
+                                    if root.search-text != "": VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 22px;
+                                            height: 22px;
+                                            border-radius: Theme.radius-xs;
+                                            background: sr-clr-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                                            Image {
+                                                width: 10px;
+                                                height: 10px;
+                                                x: 6px;
+                                                y: 6px;
+                                                source: Theme.dark-mode ? @image-url("../assets/ui/close-dark.png") : @image-url("../assets/ui/close-light.png");
+                                                image-fit: contain;
+                                            }
+                                            sr-clr-t := TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => {
+                                                    root.search-text = "";
+                                                    root.search-changed("");
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     Rectangle {
@@ -300,13 +392,24 @@ export component SettingsScreen inherits Rectangle {
                     }
                 }
 
-                SettingsNavItem { title: "Профиль"; subtitle: "Личные данные и выход"; selected: root.active-page == 0; clicked => { root.active-page = 0; root.theme-menu-open = false; root.auto-away-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                SettingsNavItem { title: "Общие настройки"; subtitle: "Оформление, подключение, о программе"; selected: root.active-page == 1; clicked => { root.active-page = 1; root.theme-menu-open = false; root.auto-away-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                SettingsNavItem { title: "Голосовая связь"; subtitle: "Динамики и микрофон"; selected: root.active-page == 2; clicked => { root.active-page = 2; root.theme-menu-open = false; root.auto-away-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                SettingsNavItem { title: "Уведомления"; subtitle: "Звуки, всплывающие окна"; selected: root.active-page == 3; clicked => { root.active-page = 3; root.theme-menu-open = false; root.auto-away-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                SettingsNavItem { title: "Устройства"; subtitle: "Активные сеансы и QR-код"; selected: root.active-page == 4; clicked => { root.active-page = 4; root.theme-menu-open = false; root.auto-away-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; root.devices-page-opened(); } }
-                SettingsNavItem { title: "Память и данные"; subtitle: "Загрузка и хранение файлов"; selected: root.active-page == 5; clicked => { root.active-page = 5; root.theme-menu-open = false; root.auto-away-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
-                SettingsNavItem { title: "Удаленный доступ"; subtitle: "Параметры и компоненты"; selected: root.active-page == 6; clicked => { root.active-page = 6; root.theme-menu-open = false; root.auto-away-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p0: SettingsNavItem { title: "Профиль"; subtitle: "Личные данные и выход"; selected: root.active-page == 0; clicked => { root.active-page = 0; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p1: SettingsNavItem { title: "Общие настройки"; subtitle: "Оформление, подключение, о программе"; selected: root.active-page == 1; clicked => { root.active-page = 1; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p2: SettingsNavItem { title: "Голосовая связь"; subtitle: "Динамики и микрофон"; selected: root.active-page == 2; clicked => { root.active-page = 2; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p3: SettingsNavItem { title: "Уведомления"; subtitle: "Звуки, всплывающие окна"; selected: root.active-page == 3; clicked => { root.active-page = 3; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
+                if !root.search-state.active || root.search-state.p4: SettingsNavItem { title: "Устройства"; subtitle: "Активные сеансы и QR-код"; selected: root.active-page == 4; clicked => { root.active-page = 4; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; root.devices-page-opened(); } }
+                if !root.search-state.active || root.search-state.p5: SettingsNavItem { title: "Память и данные"; subtitle: "Загрузка и хранение файлов"; selected: root.active-page == 5; clicked => { root.active-page = 5; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; root.storage-page-opened(); } }
+                if !root.search-state.active || root.search-state.p6: SettingsNavItem { title: "Удаленный доступ"; subtitle: "Параметры и компоненты"; selected: root.active-page == 6; clicked => { root.active-page = 6; root.theme-menu-open = false; root.auto-away-menu-open = false; root.clients-period-menu-open = false; root.birthday-notify-menu-open = false; root.auto-download-size-menu-open = false; flick.content-y = 0px; } }
+
+                if root.search-state.active && !root.search-state.any-visible: VerticalLayout {
+                    padding: Theme.space-4;
+                    Text {
+                        text: "Ничего не найдено";
+                        color: Theme.text-muted;
+                        font-size: Theme.font-sm;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
 
                 Rectangle { vertical-stretch: 1; }
             }
@@ -361,11 +464,24 @@ export component SettingsScreen inherits Rectangle {
                         alignment: start;
                         spacing: Theme.space-4;
 
+                        // Empty search result placeholder
+                        if root.search-state.active && !root.search-state.any-visible: SettingsCard {
+                            Text {
+                                text: "По запросу «" + root.search-text + "» ничего не найдено.";
+                                color: Theme.text-secondary;
+                                font-size: Theme.font-md;
+                                horizontal-alignment: center;
+                                wrap: word-wrap;
+                            }
+                        }
+
                         // PAGE 0: Профиль
-                        if root.active-page == 0: VerticalLayout {
+                        if (!root.search-state.active || root.search-state.any-visible) && root.active-page == 0: VerticalLayout {
                             alignment: start;
                             spacing: Theme.space-4;
                             SettingsCard {
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.p0;
                                 HorizontalLayout {
                                     alignment: center;
                                     Avatar {
@@ -411,12 +527,14 @@ export component SettingsScreen inherits Rectangle {
                         }
 
                         // PAGE 1: Общие настройки
-                        if root.active-page == 1: VerticalLayout {
+                        if (!root.search-state.active || root.search-state.any-visible) && root.active-page == 1: VerticalLayout {
                             alignment: start;
                             spacing: Theme.space-4;
 
                             SettingsCard {
                                 heading: "Оформление";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-appearance;
 
                                 HorizontalLayout {
                                     min-height: 38px;
@@ -576,6 +694,8 @@ export component SettingsScreen inherits Rectangle {
 
                             SettingsCard {
                                 heading: "Основные параметры";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-general-main;
                                 SettingToggleRow { label: "Сворачивать в трей при закрытии"; checked <=> root.minimize-to-tray; toggled(v) => { root.toggle-minimize-to-tray(v); } }
                                 SettingToggleRow { label: "Запускать вместе с Windows"; checked <=> root.autostart-with-os; toggled(v) => { root.toggle-autostart(v); } }
                                 SettingToggleRow {
@@ -619,6 +739,92 @@ export component SettingsScreen inherits Rectangle {
                                         }
                                     }
                                 }
+                                if root.has-provided-lines || root.demo-mode: Rectangle { height: 1px; background: Theme.border-subtle; }
+                                if root.has-provided-lines || root.demo-mode: HorizontalLayout {
+                                    min-height: 38px;
+                                    spacing: Theme.space-3;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "Сохранять пользователя в списке клиентов";
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-md;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 130px;
+                                            height: 34px;
+                                            border-radius: Theme.radius-sm;
+                                            border-width: 1px;
+                                            border-color: Theme.border-default;
+                                            background: Theme.bg-input;
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                spacing: 6px;
+                                                Text {
+                                                    horizontal-stretch: 1;
+                                                    text: root.clients-period-idx == 0 ? "7 дней"
+                                                        : (root.clients-period-idx == 1 ? "30 дней"
+                                                        : (root.clients-period-idx == 3 ? "90 дней" : "60 дней"));
+                                                    color: Theme.text-link;
+                                                    font-size: Theme.font-md;
+                                                    vertical-alignment: center;
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    SettingsCaretDownIcon { fill-color: Theme.text-muted; }
+                                                }
+                                            }
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.clients-period-menu-open = !root.clients-period-menu-open; }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (root.has-provided-lines || root.demo-mode) && root.clients-period-menu-open: HorizontalLayout {
+                                    alignment: end;
+                                    Rectangle {
+                                        width: 130px;
+                                        border-radius: Theme.radius-sm;
+                                        background: Theme.bg-popup;
+                                        border-width: 1px;
+                                        border-color: Theme.border-default;
+                                        drop-shadow-blur: 10px;
+                                        drop-shadow-color: Theme.shadow-md;
+                                        VerticalLayout {
+                                            padding: 4px;
+                                            for opt[idx] in [
+                                                { label: "7 дней" },
+                                                { label: "30 дней" },
+                                                { label: "60 дней" },
+                                                { label: "90 дней" },
+                                            ]: Rectangle {
+                                                height: 30px;
+                                                border-radius: Theme.radius-xs;
+                                                background: root.clients-period-idx == idx ? Theme.bg-selected : (cp-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                                                Text { x: 10px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
+                                                cp-t := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => {
+                                                        root.clients-period-idx = idx;
+                                                        root.clients-period-menu-open = false;
+                                                        root.clients-period-changed(idx);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.has-provided-lines || root.demo-mode: Text {
+                                    text: "Пользователь остаётся в списке клиентов в течение выбранного срока после последней активности.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    wrap: word-wrap;
+                                }
                                 Rectangle { height: 1px; background: Theme.border-subtle; }
                                 HorizontalLayout {
                                     min-height: 34px;
@@ -628,11 +834,12 @@ export component SettingsScreen inherits Rectangle {
                                 }
                                 SettingStubRow { label: "Проверка орфографии"; badge: "Недоступно в этой версии"; }
                                 SettingStubRow { label: "Отправка отчетов об ошибках"; badge: "Недоступно в этой версии"; }
-                                SettingStubRow { label: "Период хранения клиентов в списке"; badge: "В разработке"; }
                             }
 
                             SettingsCard {
                                 heading: "Автоматическая смена статуса \"Нет на месте\"";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-auto-away;
                                 HorizontalLayout {
                                     min-height: 38px;
                                     spacing: Theme.space-3;
@@ -722,8 +929,14 @@ export component SettingsScreen inherits Rectangle {
                                     }
                                 }
 
+                                SettingToggleRow {
+                                    label: "Переводить в «Нет на месте» при блокировке экрана";
+                                    checked <=> root.away-on-screen-lock;
+                                    toggled(v) => { root.toggle-away-on-screen-lock(v); }
+                                }
+
                                 Text {
-                                    text: "При бездействии или блокировке экрана статус «В сети» автоматически переключится на «Нет на месте». Ручной статус «Не беспокоить» не изменяется.";
+                                    text: "Статус «В сети» переключится на «Нет на месте» при бездействии или блокировке экрана. Ручной статус «Не беспокоить» не изменяется.";
                                     color: Theme.text-muted;
                                     font-size: Theme.font-xs;
                                     wrap: word-wrap;
@@ -732,6 +945,8 @@ export component SettingsScreen inherits Rectangle {
 
                             SettingsCard {
                                 heading: "Параметры подключения";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-connection;
                                 HorizontalLayout {
                                     min-height: 34px;
                                     spacing: Theme.space-3;
@@ -759,6 +974,8 @@ export component SettingsScreen inherits Rectangle {
 
                             SettingsCard {
                                 heading: "О приложении";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-about;
                                 HorizontalLayout {
                                     height: 44px;
                                     spacing: Theme.space-3;
@@ -786,42 +1003,139 @@ export component SettingsScreen inherits Rectangle {
                         }
 
                         // PAGE 2: Голосовая связь
-                        if root.active-page == 2: VerticalLayout {
+                        if (!root.search-state.active || root.search-state.any-visible) && root.active-page == 2: VerticalLayout {
                             alignment: start;
                             spacing: Theme.space-4;
                             SettingsCard {
                                 heading: "Параметры динамиков";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-voice-speaker;
                                 SettingStubRow { label: "Устройство вывода: По умолчанию"; badge: "Недоступно в этой версии"; }
                                 SettingStubRow { label: "Громкость динамиков"; badge: "Недоступно в этой версии"; }
                             }
                             SettingsCard {
                                 heading: "Параметры микрофона";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-voice-mic;
                                 SettingStubRow { label: "Устройство ввода: По умолчанию"; badge: "Недоступно в этой версии"; }
                                 SettingStubRow { label: "Громкость и усилитель микрофона"; badge: "Недоступно в этой версии"; }
                             }
                         }
 
                         // PAGE 3: Уведомления
-                        if root.active-page == 3: VerticalLayout {
+                        if (!root.search-state.active || root.search-state.any-visible) && root.active-page == 3: VerticalLayout {
                             alignment: start;
                             spacing: Theme.space-4;
                             SettingsCard {
                                 heading: "Уведомления";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-notifications;
                                 SettingToggleRow { label: "Всплывающие уведомления о сообщениях"; checked <=> root.popup-notifications; toggled(v) => { root.toggle-popup-notifications(v); } }
                                 SettingToggleRow { label: "Звук при появлении нового сообщения"; checked <=> root.sound-enabled; toggled(v) => { root.toggle-sound(v); } }
                                 Rectangle { height: 1px; background: Theme.border-subtle; }
+                                HorizontalLayout {
+                                    min-height: 38px;
+                                    spacing: Theme.space-3;
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: "Напоминать о днях рождения";
+                                        color: Theme.text-primary;
+                                        font-size: Theme.font-md;
+                                        vertical-alignment: center;
+                                        wrap: word-wrap;
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 150px;
+                                            height: 34px;
+                                            border-radius: Theme.radius-sm;
+                                            border-width: 1px;
+                                            border-color: Theme.border-default;
+                                            background: Theme.bg-input;
+                                            HorizontalLayout {
+                                                padding-left: 10px;
+                                                padding-right: 10px;
+                                                spacing: 6px;
+                                                Text {
+                                                    horizontal-stretch: 1;
+                                                    text: root.birthday-notify-idx == 0 ? "Никогда"
+                                                        : (root.birthday-notify-idx == 1 ? "За 1 день"
+                                                        : (root.birthday-notify-idx == 2 ? "За 2 дня"
+                                                        : (root.birthday-notify-idx == 3 ? "За 3 дня"
+                                                        : (root.birthday-notify-idx == 5 ? "За месяц" : "За неделю"))));
+                                                    color: Theme.text-link;
+                                                    font-size: Theme.font-md;
+                                                    vertical-alignment: center;
+                                                }
+                                                VerticalLayout {
+                                                    alignment: center;
+                                                    SettingsCaretDownIcon { fill-color: Theme.text-muted; }
+                                                }
+                                            }
+                                            TouchArea {
+                                                mouse-cursor: pointer;
+                                                clicked => { root.birthday-notify-menu-open = !root.birthday-notify-menu-open; }
+                                            }
+                                        }
+                                    }
+                                }
+                                if root.birthday-notify-menu-open: HorizontalLayout {
+                                    alignment: end;
+                                    Rectangle {
+                                        width: 150px;
+                                        border-radius: Theme.radius-sm;
+                                        background: Theme.bg-popup;
+                                        border-width: 1px;
+                                        border-color: Theme.border-default;
+                                        drop-shadow-blur: 10px;
+                                        drop-shadow-color: Theme.shadow-md;
+                                        VerticalLayout {
+                                            padding: 4px;
+                                            for opt[idx] in [
+                                                { label: "Никогда" },
+                                                { label: "За 1 день" },
+                                                { label: "За 2 дня" },
+                                                { label: "За 3 дня" },
+                                                { label: "За неделю" },
+                                                { label: "За месяц" },
+                                            ]: Rectangle {
+                                                height: 30px;
+                                                border-radius: Theme.radius-xs;
+                                                background: root.birthday-notify-idx == idx ? Theme.bg-selected : (bd-t.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
+                                                Text { x: 10px; text: opt.label; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
+                                                bd-t := TouchArea {
+                                                    mouse-cursor: pointer;
+                                                    clicked => {
+                                                        root.birthday-notify-idx = idx;
+                                                        root.birthday-notify-menu-open = false;
+                                                        root.birthday-notify-changed(idx);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: "Контакты с ближайшим днём рождения отмечаются значком торта в списке чатов.";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    wrap: word-wrap;
+                                }
+                                Rectangle { height: 1px; background: Theme.border-subtle; }
                                 SettingStubRow { label: "Панель непрочитанных сообщений"; badge: "В разработке"; }
                                 SettingStubRow { label: "Уведомления во время удаленного доступа"; badge: "Недоступно в этой версии"; }
-                                SettingStubRow { label: "Напоминать о днях рождения"; badge: "В разработке"; }
                             }
                         }
 
                         // PAGE 4: Устройства
-                        if root.active-page == 4: VerticalLayout {
+                        if (!root.search-state.active || root.search-state.any-visible) && root.active-page == 4: VerticalLayout {
                             alignment: start;
                             spacing: Theme.space-4;
                             SettingsCard {
                                 heading: "Это устройство";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-devices-this;
                                 HorizontalLayout {
                                     min-height: 44px;
                                     spacing: Theme.space-3;
@@ -854,6 +1168,8 @@ export component SettingsScreen inherits Rectangle {
                             }
 
                             SettingsCard {
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-devices-other;
                                 HorizontalLayout {
                                     spacing: Theme.space-2;
                                     Text {
@@ -886,6 +1202,13 @@ export component SettingsScreen inherits Rectangle {
                                             clicked => { root.refresh-devices(); }
                                         }
                                     }
+                                }
+
+                                if root.devices-from-cache: Text {
+                                    text: "Показаны сохранённые данные (нет соединения). Завершение сессий недоступно офлайн.";
+                                    color: Theme.accent-orange;
+                                    font-size: Theme.font-xs;
+                                    wrap: word-wrap;
                                 }
 
                                 if root.devices-loading && root.devices.length == 0: Text {
@@ -969,7 +1292,8 @@ export component SettingsScreen inherits Rectangle {
                                                 width: 28px;
                                                 height: 28px;
                                                 border-radius: Theme.radius-sm;
-                                                background: term-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                                                background: (!root.devices-from-cache && d.token != "" && term-t.has-hover) ? Theme.bg-hover : Theme.transparent-color;
+                                                opacity: (!root.devices-from-cache && d.token != "") ? 1.0 : 0.35;
                                                 Image {
                                                     width: 16px;
                                                     height: 16px;
@@ -979,7 +1303,8 @@ export component SettingsScreen inherits Rectangle {
                                                     image-fit: contain;
                                                 }
                                                 term-t := TouchArea {
-                                                    mouse-cursor: pointer;
+                                                    enabled: !root.devices-from-cache && d.token != "";
+                                                    mouse-cursor: self.enabled ? pointer : default;
                                                     clicked => { root.request-terminate-device(d.token, d.name); }
                                                 }
                                             }
@@ -991,7 +1316,8 @@ export component SettingsScreen inherits Rectangle {
                                     Rectangle {
                                         height: 34px;
                                         border-radius: Theme.radius-sm;
-                                        background: term-all-t.has-hover ? Theme.bg-hover : Theme.transparent-color;
+                                        background: (!root.devices-from-cache && term-all-t.has-hover) ? Theme.bg-hover : Theme.transparent-color;
+                                        opacity: !root.devices-from-cache ? 1.0 : 0.4;
                                         Text {
                                             text: "Выйти на всех других устройствах";
                                             color: Theme.text-danger;
@@ -1002,7 +1328,8 @@ export component SettingsScreen inherits Rectangle {
                                             vertical-alignment: center;
                                         }
                                         term-all-t := TouchArea {
-                                            mouse-cursor: pointer;
+                                            enabled: !root.devices-from-cache;
+                                            mouse-cursor: self.enabled ? pointer : default;
                                             clicked => { root.request-terminate-all-devices(); }
                                         }
                                     }
@@ -1011,6 +1338,8 @@ export component SettingsScreen inherits Rectangle {
 
                             SettingsCard {
                                 heading: "Мобильное приложение 1С-Коннект";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-devices-mobile;
                                 HorizontalLayout {
                                     min-height: 36px;
                                     spacing: Theme.space-3;
@@ -1087,11 +1416,13 @@ export component SettingsScreen inherits Rectangle {
                         }
 
                         // PAGE 5: Память и данные
-                        if root.active-page == 5: VerticalLayout {
+                        if (!root.search-state.active || root.search-state.any-visible) && root.active-page == 5: VerticalLayout {
                             alignment: start;
                             spacing: Theme.space-4;
                             SettingsCard {
                                 heading: "Автоматическая загрузка файлов";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-storage-auto;
 
                                 HorizontalLayout {
                                     min-height: 38px;
@@ -1190,6 +1521,8 @@ export component SettingsScreen inherits Rectangle {
                             }
                             SettingsCard {
                                 heading: "Путь для сохранения файлов";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-storage-path;
                                 HorizontalLayout {
                                     spacing: Theme.space-2;
                                     Text {
@@ -1265,23 +1598,80 @@ export component SettingsScreen inherits Rectangle {
                                     }
                                 }
                             }
+                            SettingsCard {
+                                heading: "Кэш медиафайлов";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-storage-cache;
+                                HorizontalLayout {
+                                    min-height: 34px;
+                                    spacing: Theme.space-3;
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        alignment: center;
+                                        spacing: 2px;
+                                        Text {
+                                            text: "Занято на диске: " + root.cache-size-label;
+                                            color: Theme.text-primary;
+                                            font-size: Theme.font-md;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: "Аватары, превью изображений и временные файлы буфера обмена";
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            wrap: word-wrap;
+                                        }
+                                    }
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            height: 32px;
+                                            width: clr-c-lbl.preferred-width + 20px;
+                                            border-radius: Theme.radius-sm;
+                                            border-width: 1px;
+                                            border-color: Theme.border-default;
+                                            background: (!root.cache-busy && clr-c-t.has-hover) ? Theme.bg-hover : Theme.transparent-color;
+                                            opacity: root.cache-busy ? 0.5 : 1.0;
+                                            clr-c-lbl := Text {
+                                                text: root.cache-busy ? "Очистка…" : "Очистить кэш";
+                                                color: Theme.text-danger;
+                                                font-size: Theme.font-xs;
+                                                font-weight: 600;
+                                                horizontal-alignment: center;
+                                                vertical-alignment: center;
+                                            }
+                                            clr-c-t := TouchArea {
+                                                enabled: !root.cache-busy;
+                                                mouse-cursor: self.enabled ? pointer : default;
+                                                clicked => { root.request-clear-cache(); }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
 
                         // PAGE 6: Удаленный доступ
-                        if root.active-page == 6: VerticalLayout {
+                        if (!root.search-state.active || root.search-state.any-visible) && root.active-page == 6: VerticalLayout {
                             alignment: start;
                             spacing: Theme.space-4;
                             SettingsCard {
                                 heading: "Удаленный доступ по коду";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-remote-code;
                                 SettingStubRow { label: "Подключение по коду и паролю"; badge: "Недоступно в этой версии"; }
                             }
                             SettingsCard {
                                 heading: "Удаленный доступ для авторизованных пользователей";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-remote-auth;
                                 SettingStubRow { label: "Переподключение в течение 30 минут"; badge: "Недоступно в этой версии"; }
                                 SettingStubRow { label: "Доступ по паролю и двухфакторная аутентификация"; badge: "Недоступно в этой версии"; }
                             }
                             SettingsCard {
                                 heading: "Состояние компонентов удаленного доступа";
+                                search-active: root.search-state.active;
+                                search-match: root.search-state.card-remote-status;
                                 SettingStubRow { label: "Служба удаленного доступа"; badge: "Недоступно в этой версии"; }
                             }
                         }

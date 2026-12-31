@@ -134,30 +134,97 @@ pub fn apply_event(
             ui.set_user_has_avatar(false);
             ui.set_user_avatar(Image::default());
             ui.set_xmpp_connected(false);
-            models.own_agent_id.clear();
-            models.own_avatar_url = None;
-            models.avatars.clear();
-            models.chats.set_vec(Vec::new());
-            models.raw_chats.clear();
-            models.chat_index.clear();
-            models.client_lines.set_vec(Vec::new());
-            models.client_line_avatar_urls.clear();
+            models.clear_for_logout();
             ui.set_selected_client_line_name(SharedString::default());
-            models.messages.set_vec(Vec::new());
-            models.msg_index.clear();
-            models.selected_msg_ids.clear();
-            models.pending_forward_msg_ids.clear();
-            models.picker_selected_keys.clear();
-            rebuild_picker_items(models);
-            models.active_chat_key.clear();
             ui.set_active_chat_key(SharedString::default());
+            ui.set_chat_title(SharedString::default());
+            ui.set_chat_subtitle(SharedString::default());
+            ui.set_chat_avatar_letter(SharedString::default());
+            ui.set_chat_avatar_color_idx(0);
+            ui.set_chat_has_avatar(false);
+            ui.set_chat_avatar(Image::default());
+            ui.set_chat_presence_kind(0);
+            ui.set_chat_typing(SharedString::default());
+            ui.set_chat_search_text(SharedString::default());
             ui.set_chat_is_group(false);
             ui.set_chat_is_client(false);
+            ui.set_chat_notifications_enabled(true);
+            ui.set_composer_text(SharedString::default());
+            ui.set_composer_mode_title(SharedString::default());
+            ui.set_composer_mode_preview(SharedString::default());
+            ui.set_is_forward_mode(false);
+            ui.set_pinned_message_id(SharedString::default());
+            ui.set_pinned_preview(SharedString::default());
+            ui.set_pinned_count(0);
+            ui.set_total_unread(0);
+            ui.set_contacts_unread(0);
+            ui.set_lines_unread(0);
+            ui.set_clients_unread(0);
+            ui.set_tickets_unread(0);
+            ui.set_show_tickets(false);
+            ui.set_upload_progress(-1);
+            ui.set_upload_label(SharedString::default());
+            ui.set_has_provided_lines(false);
+            ui.set_devices_from_cache(false);
+            ui.set_settings_search_text(SharedString::default());
+            ui.set_settings_search_state(crate::callbacks::settings::search_match_to_slint(
+                &crate::settings::SettingsSearchMatch::default(),
+            ));
             ui.set_selection_mode(false);
             ui.set_selected_count(0);
             ui.set_picker_selected_count(0);
             ui.set_ticket_detail_open(false);
             ui.set_ticket_create_open(false);
+            ui.set_ticket_number(SharedString::default());
+            ui.set_ticket_created(SharedString::default());
+            ui.set_ticket_title(SharedString::default());
+            ui.set_ticket_status_id(SharedString::default());
+            ui.set_ticket_status(SharedString::default());
+            ui.set_ticket_status_kind(0);
+            ui.set_ticket_priority_code(SharedString::default());
+            ui.set_ticket_priority(SharedString::default());
+            ui.set_ticket_client(SharedString::default());
+            ui.set_ticket_line(SharedString::default());
+            ui.set_ticket_author(SharedString::default());
+            ui.set_ticket_executor_id(SharedString::default());
+            ui.set_ticket_executor(SharedString::default());
+            ui.set_ticket_channel_id(SharedString::default());
+            ui.set_ticket_channel(SharedString::default());
+            ui.set_ticket_type_id(SharedString::default());
+            ui.set_ticket_type(SharedString::default());
+            ui.set_ticket_kind_id(SharedString::default());
+            ui.set_ticket_kind(SharedString::default());
+            ui.set_ticket_duration_hhmm(SharedString::default());
+            ui.set_ticket_deadline(SharedString::default());
+            ui.set_ticket_description(SharedString::default());
+            ui.set_ticket_result(SharedString::default());
+            ui.set_ticket_is_subscribed(false);
+            ui.set_ticket_subscription_label(SharedString::default());
+            ui.set_ticket_upload_progress(-1);
+            ui.set_ticket_upload_label(SharedString::default());
+            ui.set_ticket_create_line_id(SharedString::default());
+            ui.set_ticket_create_line_name(SharedString::default());
+            ui.set_ticket_create_initiator_id(SharedString::default());
+            ui.set_ticket_create_initiator_name(SharedString::default());
+            ui.set_ticket_create_executor_id(SharedString::default());
+            ui.set_ticket_create_executor_name(SharedString::default());
+            ui.set_ticket_create_kind_id(SharedString::default());
+            ui.set_ticket_create_kind_name(SharedString::default());
+            ui.set_ticket_create_type_id(SharedString::default());
+            ui.set_ticket_create_type_name(SharedString::default());
+            ui.set_ticket_create_channel_id(SharedString::default());
+            ui.set_ticket_create_channel_name(SharedString::default());
+            ui.set_ticket_create_status_id(SharedString::default());
+            ui.set_ticket_create_status_name(SharedString::default());
+            ui.set_ticket_create_priority_code(SharedString::default());
+            ui.set_ticket_create_priority_label(SharedString::default());
+            ui.set_ticket_create_summary(SharedString::default());
+            ui.set_ticket_create_description(SharedString::default());
+            ui.set_ticket_create_result(SharedString::default());
+            ui.set_ticket_create_duration_hhmm(SharedString::default());
+            ui.set_ticket_create_deadline(SharedString::default());
+            ui.set_ticket_create_validation_error(SharedString::default());
+            ui.set_ticket_create_submitting(false);
             ui.set_side_panel_open(false);
             ui.set_chat_search_open(false);
             ui.set_create_group_open(false);
@@ -166,19 +233,23 @@ pub fn apply_event(
             ui.set_device_confirm_open(false);
             ui.set_qr_dialog_open(false);
             ui.set_check_hosts_open(false);
+            ui.set_host_check_running(false);
+            ui.set_host_check_has_log(false);
             ui.set_viewer_open(false);
+            ui.set_viewer_loading(false);
+            ui.set_viewer_title(SharedString::default());
+            ui.set_viewer_image(Image::default());
+            ui.set_viewer_zoom(1.0);
             ui.set_current_device_name(SharedString::default());
             ui.set_current_device_subtitle(SharedString::default());
             ui.set_devices_loading(false);
             ui.set_devices_error(SharedString::default());
-            models.devices.set_vec(Vec::new());
-            models.pending_terminate_device = None;
-            models.qr_expired_at_ms = None;
             ui.set_qr_loading(false);
             ui.set_qr_has_image(false);
             ui.set_qr_image(Image::default());
             ui.set_qr_error(SharedString::default());
             ui.set_qr_ttl_label(SharedString::default());
+            crate::platform::update_taskbar_unread_badge(0);
         }
         AppEvent::LoginBusy(busy) => {
             ui.set_login_busy(busy);
@@ -233,8 +304,10 @@ pub fn apply_event(
             current,
             others,
             error,
+            from_cache,
         } => {
             ui.set_devices_loading(loading);
+            ui.set_devices_from_cache(from_cache);
             ui.set_devices_error(SharedString::from(error.unwrap_or_default()));
             if let Some(cur) = current {
                 ui.set_current_device_name(SharedString::from(cur.device_name));
@@ -306,7 +379,7 @@ pub fn apply_event(
                 } else {
                     ""
                 };
-                let row = chat_to_data(c, &models.avatars, header);
+                let row = chat_to_data(c, &models.avatars, header, models.birthday_notify_days);
                 if i < old_len {
                     models.chats.set_row_data(i, row);
                 } else {
@@ -323,7 +396,9 @@ pub fn apply_event(
         AppEvent::ClientLinesUpdated {
             lines,
             selected_line_name,
+            has_provided_lines,
         } => {
+            ui.set_has_provided_lines(has_provided_lines);
             models.client_line_avatar_urls.clear();
             let rows: Vec<ClientLineData> = lines
                 .into_iter()
@@ -357,7 +432,16 @@ pub fn apply_event(
             ui.set_selected_client_line_name(SharedString::from(selected_line_name));
         }
         AppEvent::ChatUpdated { chat, total_unread } => {
-            let row_data = chat_to_data(&chat, &models.avatars, "");
+            let row_data = chat_to_data(&chat, &models.avatars, "", models.birthday_notify_days);
+            if let Some(existing) = models
+                .raw_chats
+                .iter_mut()
+                .find(|c| c.chat_key == chat.chat_key)
+            {
+                *existing = chat.clone();
+            } else {
+                models.raw_chats.push(chat.clone());
+            }
             if let Some(&idx) = models.chat_index.get(&chat.chat_key) {
                 models.chats.set_row_data(idx, row_data);
             } else {
@@ -384,6 +468,7 @@ pub fn apply_event(
             avatar_letter,
             avatar_color_idx,
             is_group,
+            notifications_enabled,
             presence,
             typing_text,
         } => {
@@ -409,6 +494,7 @@ pub fn apply_event(
             ui.set_chat_avatar_color_idx(avatar_color_idx);
             ui.set_chat_is_group(is_group);
             ui.set_chat_is_client(is_client_chat);
+            ui.set_chat_notifications_enabled(notifications_enabled);
             ui.set_chat_presence_kind(presence_to_code(presence));
             ui.set_chat_typing(SharedString::from(typing_text));
             if let Some(ref url) = avatar_url {
@@ -668,7 +754,7 @@ pub fn apply_event(
         }
         AppEvent::AvatarReady { url, frame } => {
             let img = rgba_frame_to_slint_image(&frame);
-            models.avatars.insert(url.clone(), img.clone());
+            models.insert_avatar(url.clone(), img.clone());
             for (ck, av_url) in &models.chat_avatar_urls {
                 if av_url == &url {
                     if let Some(&idx) = models.chat_index.get(ck) {
@@ -713,7 +799,7 @@ pub fn apply_event(
         AppEvent::OwnAvatarReady { url, frame } => {
             if models.own_avatar_url.as_deref() == Some(url.as_str()) {
                 let img = rgba_frame_to_slint_image(&frame);
-                models.avatars.insert(url, img.clone());
+                models.insert_avatar(url, img.clone());
                 ui.set_user_has_avatar(true);
                 ui.set_user_avatar(img);
             }
@@ -721,8 +807,7 @@ pub fn apply_event(
         AppEvent::PreviewReady { message_id, frame } => {
             let (pw, ph) = fit_preview_size(frame.width, frame.height, 320.0, 240.0);
             let img = rgba_frame_to_slint_image(&frame);
-            models.previews.insert(message_id.clone(), img.clone());
-            models.preview_sizes.insert(message_id.clone(), (pw, ph));
+            models.insert_preview(message_id.clone(), img.clone(), (pw, ph));
             if let Some(&idx) = models.msg_index.get(&message_id) {
                 if let Some(mut row) = models.messages.row_data(idx) {
                     row.has_preview = true;

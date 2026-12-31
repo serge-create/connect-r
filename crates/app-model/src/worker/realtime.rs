@@ -36,6 +36,28 @@ pub(crate) fn should_emit_incoming_notification(
     true
 }
 
+/// Decides whether an incoming `RealtimeEvent::Presence` stanza belongs to
+/// another device of the current account and should trigger a debounced
+/// background refresh of Active Devices (`GET v1/auth/login/`).
+pub(crate) fn should_refresh_sessions_on_own_presence(
+    own_agent_id: &str,
+    own_session_id: &str,
+    event_agent_id: &str,
+    event_resource: &str,
+    last_refresh: Option<Instant>,
+    now: Instant,
+) -> bool {
+    if own_agent_id.is_empty() || event_agent_id != own_agent_id {
+        return false;
+    }
+    if !own_session_id.is_empty() && event_resource == format!("desktop-{own_session_id}") {
+        return false;
+    }
+    last_refresh
+        .map(|prev| now.saturating_duration_since(prev) >= Duration::from_secs(3))
+        .unwrap_or(true)
+}
+
 impl WorkerState {
     pub(super) fn cmd_inject_demo_incoming(&mut self, chat_key: String, text: String) {
         let now = chrono::Utc::now().to_rfc3339();
@@ -128,12 +150,16 @@ impl WorkerState {
             });
         }
         let is_visible_active = is_active && matches!(self.active_section, 1 | 2 | 4);
+        let chat_muted = self
+            .find_chat(&chat_key)
+            .map(|c| !c.notifications_enabled)
+            .unwrap_or(false);
         if should_emit_incoming_notification(
             msg.is_outgoing,
             self.window_focused,
             is_visible_active,
             self.own_presence,
-            false,
+            chat_muted,
         ) {
             let title = self
                 .find_chat(&chat_key)
@@ -222,12 +248,16 @@ impl WorkerState {
                     self.spawn_auto_download_attachment(chat_key.clone(), msg.clone());
                 }
                 let is_visible_active = is_active && matches!(self.active_section, 1 | 2 | 4);
+                let chat_muted = self
+                    .find_chat(&chat_key)
+                    .map(|c| !c.notifications_enabled)
+                    .unwrap_or(false);
                 if should_emit_incoming_notification(
                     msg.is_outgoing,
                     self.window_focused,
                     is_visible_active,
                     self.own_presence,
-                    false,
+                    chat_muted,
                 ) {
                     let title = self
                         .find_chat(&chat_key)
@@ -264,6 +294,18 @@ impl WorkerState {
                     self.emit_single_chat_update(&chat_key);
                 }
             }
+            RealtimeEvent::ConferenceNotificationsChanged {
+                chat_key,
+                notifications_enabled,
+            } => {
+                if let Some(chat) = self.all_chats.iter_mut().find(|c| c.chat_key == chat_key) {
+                    chat.notifications_enabled = notifications_enabled;
+                }
+                self.emit_single_chat_update(&chat_key);
+                if self.active_chat_key.as_deref() == Some(chat_key.as_str()) {
+                    self.emit_active_header();
+                }
+            }
             RealtimeEvent::Typing {
                 chat_key,
                 agent_id,
@@ -294,6 +336,18 @@ impl WorkerState {
                 in_call,
             } => {
                 self.presence.update(&agent_id, &resource, status, in_call);
+                let now = Instant::now();
+                if should_refresh_sessions_on_own_presence(
+                    &self.own_agent_id,
+                    &self.own_session_id,
+                    &agent_id,
+                    &resource,
+                    self.last_own_presence_sessions_refresh,
+                    now,
+                ) {
+                    self.last_own_presence_sessions_refresh = Some(now);
+                    self.cmd_refresh_active_sessions_silently().await;
+                }
                 let matching: Vec<String> = self
                     .all_chats
                     .iter()
@@ -353,14 +407,24 @@ impl WorkerState {
                 }
             }
             RealtimeEvent::SessionTokenKilled { token } => {
+                let removed_sids: Vec<String> = self
+                    .active_sessions_others
+                    .iter()
+                    .filter(|s| s.token == token && !s.session_id.is_empty())
+                    .map(|s| s.session_id.clone())
+                    .collect();
                 let prev_len = self.active_sessions_others.len();
                 self.active_sessions_others.retain(|s| s.token != token);
+                for sid in removed_sids {
+                    let _ = self.service.prune_cached_active_session(&sid).await;
+                }
                 if self.active_sessions_others.len() != prev_len {
                     (self.sink)(AppEvent::ActiveSessionsUpdated {
                         loading: false,
                         current: self.active_sessions_current.clone(),
                         others: self.active_sessions_others.clone(),
                         error: None,
+                        from_cache: false,
                     });
                 }
             }
@@ -399,8 +463,60 @@ impl WorkerState {
 
 #[cfg(test)]
 mod tests {
-    use super::should_emit_incoming_notification;
+    use std::time::{Duration, Instant};
+
+    use super::{should_emit_incoming_notification, should_refresh_sessions_on_own_presence};
     use crate::presence::PresenceKind;
+
+    #[test]
+    fn own_presence_triggers_debounced_active_sessions_refresh() {
+        let t0 = Instant::now();
+        // Foreign agent -> never triggers
+        assert!(!should_refresh_sessions_on_own_presence(
+            "me-1",
+            "sid-1",
+            "other-2",
+            "android-9",
+            None,
+            t0
+        ));
+        // Own desktop resource echo -> ignored
+        assert!(!should_refresh_sessions_on_own_presence(
+            "me-1",
+            "sid-1",
+            "me-1",
+            "desktop-sid-1",
+            None,
+            t0
+        ));
+        // Own mobile resource (first time) -> triggers
+        assert!(should_refresh_sessions_on_own_presence(
+            "me-1",
+            "sid-1",
+            "me-1",
+            "android-phone",
+            None,
+            t0
+        ));
+        // Within 3s debounce window -> suppressed
+        assert!(!should_refresh_sessions_on_own_presence(
+            "me-1",
+            "sid-1",
+            "me-1",
+            "ios-ipad",
+            Some(t0),
+            t0 + Duration::from_secs(2)
+        ));
+        // After 3s debounce window -> triggers again
+        assert!(should_refresh_sessions_on_own_presence(
+            "me-1",
+            "sid-1",
+            "me-1",
+            "ios-ipad",
+            Some(t0),
+            t0 + Duration::from_secs(3)
+        ));
+    }
 
     #[test]
     fn notification_suppression_rules() {

@@ -70,6 +70,7 @@ export component SidePanel inherits Rectangle {
     callback closed();
     callback open-common-group(string);
     callback add-member-clicked();
+    callback toggle-group-notifications(bool);
 
     width: 300px;
     background: Theme.bg-side-panel;
@@ -382,7 +383,10 @@ export component SidePanel inherits Rectangle {
                     }
                     VerticalLayout {
                         alignment: center;
-                        ToggleSwitch { checked <=> root.group-notifications; }
+                        ToggleSwitch {
+                            checked <=> root.group-notifications;
+                            toggled(v) => { root.toggle-group-notifications(v); }
+                        }
                     }
                 }
 

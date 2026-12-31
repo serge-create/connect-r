@@ -1,13 +1,39 @@
 use std::io::Cursor;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use chrono::{Duration, TimeZone, Utc};
+use chrono::{Datelike, Duration, Local, TimeZone, Utc};
 use image::{ImageFormat, Rgba, RgbaImage};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use url::Url;
+
+pub const DEMO_AUTH_TOKEN: &str = "demo-token-valid";
+pub const MAX_DEMO_BODY_BYTES: usize = 16 * 1024 * 1024;
+const DEMO_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+enum HttpReadError {
+    PayloadTooLarge,
+    BadRequest,
+    ClosedOrTimeout,
+}
+
+fn is_public_demo_route(method: &str, path: &str) -> bool {
+    matches!(
+        (method, path),
+        ("POST", "/v1/connect/") | ("POST", "/v1/auth/login/")
+    )
+}
+
+fn has_valid_demo_bearer(headers_str: &str) -> bool {
+    let expected = format!("Bearer {DEMO_AUTH_TOKEN}");
+    headers_str.lines().skip(1).any(|line| {
+        line.split_once(':')
+            .map(|(k, v)| k.trim().eq_ignore_ascii_case("authorization") && v.trim() == expected)
+            .unwrap_or(false)
+    })
+}
 
 /// Handle keeping the local in-process mock server alive.
 pub struct DemoServer {
@@ -15,6 +41,7 @@ pub struct DemoServer {
     shutdown: Arc<AtomicBool>,
     pub contacts_calls: Arc<AtomicUsize>,
     pub force_first_401: Arc<AtomicBool>,
+    pub last_lines_period: Arc<AtomicU32>,
 }
 
 impl Drop for DemoServer {
@@ -35,11 +62,13 @@ pub async fn start_demo_server_with_options(force_first_401: bool) -> std::io::R
     let shutdown = Arc::new(AtomicBool::new(false));
     let contacts_calls = Arc::new(AtomicUsize::new(0));
     let first_401 = Arc::new(AtomicBool::new(force_first_401));
+    let last_lines_period = Arc::new(AtomicU32::new(0));
 
     let data = Arc::new(std::sync::Mutex::new(DemoData::build(&base_url)));
     let sd = shutdown.clone();
     let cc = contacts_calls.clone();
     let f401 = first_401.clone();
+    let llp = last_lines_period.clone();
     let bu = base_url.clone();
 
     tokio::spawn(async move {
@@ -53,11 +82,33 @@ pub async fn start_demo_server_with_options(force_first_401: bool) -> std::io::R
             let d = data.clone();
             let cc = cc.clone();
             let f401 = f401.clone();
+            let llp = llp.clone();
             let bu = bu.clone();
 
             tokio::spawn(async move {
-                let Some((headers_str, body_bytes)) = read_full_http_request(&mut sock).await else {
-                    return;
+                let (headers_str, body_bytes) = match read_full_http_request(&mut sock).await {
+                    Ok(req) => req,
+                    Err(HttpReadError::PayloadTooLarge) => {
+                        let body = r#"{"error":"payload_too_large"}"#;
+                        let resp = format!(
+                            "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                        let _ = sock.shutdown().await;
+                        return;
+                    }
+                    Err(HttpReadError::BadRequest) => {
+                        let body = r#"{"error":"bad_request"}"#;
+                        let resp = format!(
+                            "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                        let _ = sock.shutdown().await;
+                        return;
+                    }
+                    Err(HttpReadError::ClosedOrTimeout) => return,
                 };
                 let first_line = headers_str.lines().next().unwrap_or("");
                 let mut parts = first_line.split_whitespace();
@@ -67,6 +118,17 @@ pub async fn start_demo_server_with_options(force_first_401: bool) -> std::io::R
                 let path = parsed_url.as_ref().map(|u| u.path()).unwrap_or(target);
                 let body_part_owned = String::from_utf8_lossy(&body_bytes).to_string();
                 let body_part = body_part_owned.as_str();
+
+                if !is_public_demo_route(method, path) && !has_valid_demo_bearer(&headers_str) {
+                    let body = r#"{"error":"unauthorized"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 401 Unauthorized\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = sock.write_all(resp.as_bytes()).await;
+                    let _ = sock.shutdown().await;
+                    return;
+                }
 
                 if path.starts_with("/demo-media/") {
                     let (content_type, bytes) = {
@@ -205,7 +267,47 @@ pub async fn start_demo_server_with_options(force_first_401: bool) -> std::io::R
                             ("200 OK", d.contacts.to_string())
                         }
                     }
-                    ("GET", "/v2/list/lines/") => ("200 OK", d.lines.to_string()),
+                    ("GET", "/v2/list/lines/") => {
+                        if let Some(period) = parsed_url
+                            .as_ref()
+                            .and_then(|u| u.query_pairs().find(|(k, _)| k == "period"))
+                            .and_then(|(_, v)| v.parse::<u32>().ok())
+                        {
+                            llp.store(period, Ordering::SeqCst);
+                        }
+                        ("200 OK", d.lines.to_string())
+                    }
+                    ("PATCH", "/v2/conference/") => {
+                        let conf_id = parsed_url
+                            .as_ref()
+                            .and_then(|u| u.query_pairs().find(|(k, _)| k == "id"))
+                            .map(|(_, v)| v.to_string())
+                            .unwrap_or_default();
+                        let enabled = if body_part.contains("is_notifications_enabled") {
+                            !body_part.contains("\r\n\r\nfalse")
+                                && !body_part.contains("\n\nfalse")
+                                && !body_part.contains("\"false\"")
+                        } else {
+                            true
+                        };
+                        let mut updated = json!({
+                            "id": conf_id,
+                            "notifications_enabled": enabled
+                        });
+                        if let Some(confs) = d
+                            .contacts
+                            .get_mut("conferences")
+                            .and_then(Value::as_array_mut)
+                        {
+                            if let Some(c) = confs.iter_mut().find(|c| {
+                                c.get("id").and_then(Value::as_str) == Some(conf_id.as_str())
+                            }) {
+                                c["notifications_enabled"] = json!(enabled);
+                                updated = c.clone();
+                            }
+                        }
+                        ("200 OK", updated.to_string())
+                    }
                     ("GET", "/v2/chat/p2p/") | ("GET", "/v2/chat/conference/") | ("GET", "/v2/chat/line/") => {
                         let id = parsed_url
                             .as_ref()
@@ -348,6 +450,7 @@ pub async fn start_demo_server_with_options(force_first_401: bool) -> std::io::R
         shutdown,
         contacts_calls,
         force_first_401: first_401,
+        last_lines_period,
     })
 }
 
@@ -792,25 +895,30 @@ impl DemoData {
             );
         }
 
+        let today_local = Local::now().date_naive();
+        let bday_today = format!("1992-{:02}-{:02}", today_local.month(), today_local.day());
+        let soon_date = today_local + Duration::days(3);
+        let bday_soon = format!("1989-{:02}-{:02}", soon_date.month(), soon_date.day());
+
         let contacts = json!({
             "colleagues": [
                 {
-                    "agent": { "id": "u-petrova", "login": "petrova@example.com", "surname": "Петрова", "name": "Анна", "patronymic": "Сергеевна", "post": "Руководитель проектов", "avatar_small_url": ava_petrova_url },
+                    "agent": { "id": "u-petrova", "login": "petrova@example.com", "surname": "Петрова", "name": "Анна", "patronymic": "Сергеевна", "post": "Руководитель проектов", "birthday": bday_today, "avatar_small_url": ava_petrova_url },
                     "last_message": { "id": "pet-10", "author_id": "me-1", "message": "support@example.com", "time": "2026-12-23T12:41:00Z", "read_time": "2026-12-23T12:41:10Z", "state": "read", "type": 1 },
                     "unread_count": 0
                 },
                 {
-                    "agent": { "id": "u-sidorov", "login": "sidorov@example.com", "surname": "Сидоров", "name": "Алексей", "patronymic": "Викторович", "post": "Специалист ИТС", "avatar_small_url": ava_sidorov_url },
+                    "agent": { "id": "u-sidorov", "login": "sidorov@example.com", "surname": "Сидоров", "name": "Алексей", "patronymic": "Викторович", "post": "Специалист ИТС", "birthday": bday_soon, "avatar_small_url": ava_sidorov_url },
                     "last_message": { "id": "sid-5", "author_id": "me-1", "message": "", "file_info": {"name": "client-update.exe"}, "time": "2026-12-23T06:17:00Z", "read_time": "2026-12-23T06:18:00Z", "state": "read", "type": 70 },
                     "unread_count": 0
                 },
                 {
-                    "agent": { "id": "u-smirnov", "login": "smirnov@example.com", "surname": "Смирнов", "name": "Дмитрий", "patronymic": "Олегович", "post": "Портал", "avatar_small_url": ava_smirnov_url },
+                    "agent": { "id": "u-smirnov", "login": "smirnov@example.com", "surname": "Смирнов", "name": "Дмитрий", "patronymic": "Олегович", "post": "Портал", "birthday": "1991-06-15", "avatar_small_url": ava_smirnov_url },
                     "last_message": { "id": "long-0619", "author_id": "me-1", "message": "image_2026-12-22.png", "time": "2026-12-22T12:20:00Z", "read_time": "2026-12-22T12:21:00Z", "state": "read", "type": 1 },
                     "unread_count": 2
                 },
                 {
-                    "agent": { "id": "u-kozlova", "login": "kozlova@example.com", "surname": "Козлова", "name": "Мария", "patronymic": "Дмитриевна", "post": "Портал" },
+                    "agent": { "id": "u-kozlova", "login": "kozlova@example.com", "surname": "Козлова", "name": "Мария", "patronymic": "Дмитриевна", "post": "Портал", "birthday": "0001-01-01" },
                     "last_message": { "id": "u-kozlova-m2", "author_id": "me-1", "message": "image_2026-12-04.png", "time": "2026-12-04T11:18:00Z", "read_time": "2026-12-04T11:20:00Z", "state": "read", "type": 1 },
                     "unread_count": 0
                 },
@@ -846,6 +954,7 @@ impl DemoData {
                 {
                     "id": "conf-work",
                     "name": "Рабочая группа",
+                    "notifications_enabled": true,
                     "members": [
                         { "agent_id": "me-1", "join_time": "2026-12-01T08:00:00Z", "leave_time": null, "permission_level": 2 },
                         { "agent_id": "u-petrova", "join_time": "2026-12-01T08:00:00Z", "leave_time": null, "permission_level": 1 },
@@ -891,6 +1000,7 @@ impl DemoData {
                 {
                     "id": "conf-release",
                     "name": "Релизный канал",
+                    "notifications_enabled": false,
                     "members": [
                         { "agent_id": "me-1", "join_time": "2026-12-01T08:00:00Z", "leave_time": null, "permission_level": 2 },
                         { "agent_id": "u-petrova", "join_time": "2026-12-01T08:00:00Z", "leave_time": null, "permission_level": 1 },
@@ -1590,33 +1700,50 @@ impl DemoData {
     }
 }
 
-async fn read_full_http_request(sock: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
+async fn read_full_http_request(
+    sock: &mut tokio::net::TcpStream,
+) -> Result<(String, Vec<u8>), HttpReadError> {
     let mut raw = Vec::new();
     let mut tmp = [0u8; 8192];
     let header_end = loop {
-        let n = sock.read(&mut tmp).await.ok()?;
+        let n = tokio::time::timeout(DEMO_READ_TIMEOUT, sock.read(&mut tmp))
+            .await
+            .map_err(|_| HttpReadError::ClosedOrTimeout)?
+            .map_err(|_| HttpReadError::ClosedOrTimeout)?;
         if n == 0 {
-            return None;
+            return Err(HttpReadError::ClosedOrTimeout);
         }
         raw.extend_from_slice(&tmp[..n]);
         if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
             break pos + 4;
         }
         if raw.len() > 256 * 1024 {
-            return None;
+            return Err(HttpReadError::PayloadTooLarge);
         }
     };
     let headers_str = String::from_utf8_lossy(&raw[..header_end]).to_string();
-    let content_length = headers_str
-        .lines()
-        .find_map(|line| {
-            let (k, v) = line.split_once(':')?;
+    let mut content_length: Option<usize> = None;
+    for line in headers_str.lines().skip(1) {
+        if let Some((k, v)) = line.split_once(':') {
             if k.trim().eq_ignore_ascii_case("content-length") {
-                v.trim().parse::<usize>().ok()
-            } else {
-                None
+                let val = v.trim();
+                match val.parse::<u64>() {
+                    Ok(cl) if cl > MAX_DEMO_BODY_BYTES as u64 => {
+                        return Err(HttpReadError::PayloadTooLarge);
+                    }
+                    Ok(cl) => {
+                        content_length = Some(cl as usize);
+                    }
+                    Err(_) => {
+                        if !val.is_empty() && val.bytes().all(|b| b.is_ascii_digit()) {
+                            return Err(HttpReadError::PayloadTooLarge);
+                        }
+                        return Err(HttpReadError::BadRequest);
+                    }
+                }
             }
-        });
+        }
+    }
     let is_chunked = headers_str.lines().any(|line| {
         line.split_once(':')
             .map(|(k, v)| {
@@ -1628,28 +1755,40 @@ async fn read_full_http_request(sock: &mut tokio::net::TcpStream) -> Option<(Str
 
     let mut body = raw[header_end..].to_vec();
     if let Some(cl) = content_length {
+        if body.len() > MAX_DEMO_BODY_BYTES {
+            return Err(HttpReadError::PayloadTooLarge);
+        }
         while body.len() < cl {
-            let n = sock.read(&mut tmp).await.ok()?;
+            let n = tokio::time::timeout(DEMO_READ_TIMEOUT, sock.read(&mut tmp))
+                .await
+                .map_err(|_| HttpReadError::ClosedOrTimeout)?
+                .map_err(|_| HttpReadError::ClosedOrTimeout)?;
             if n == 0 {
                 break;
             }
             body.extend_from_slice(&tmp[..n]);
+            if body.len() > MAX_DEMO_BODY_BYTES {
+                return Err(HttpReadError::PayloadTooLarge);
+            }
         }
         body.truncate(cl);
     } else if is_chunked {
         while !body.windows(5).any(|w| w == b"0\r\n\r\n") {
-            let n = sock.read(&mut tmp).await.ok()?;
+            let n = tokio::time::timeout(DEMO_READ_TIMEOUT, sock.read(&mut tmp))
+                .await
+                .map_err(|_| HttpReadError::ClosedOrTimeout)?
+                .map_err(|_| HttpReadError::ClosedOrTimeout)?;
             if n == 0 {
                 break;
             }
             body.extend_from_slice(&tmp[..n]);
-            if body.len() > 16 * 1024 * 1024 {
-                break;
+            if body.len() > MAX_DEMO_BODY_BYTES {
+                return Err(HttpReadError::PayloadTooLarge);
             }
         }
         body = decode_chunked_body(&body);
     }
-    Some((headers_str, body))
+    Ok((headers_str, body))
 }
 
 fn decode_chunked_body(raw: &[u8]) -> Vec<u8> {

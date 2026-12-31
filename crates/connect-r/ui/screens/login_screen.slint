@@ -1,20 +1,6 @@
 import { Theme } from "../theme.slint";
 import { ToggleSwitch } from "../components/toggle_switch.slint";
 
-component LoginCaretDownIcon inherits Path {
-    in property <color> fill-color: Theme.text-secondary;
-    width: 8px;
-    height: 5px;
-    viewbox-width: 8;
-    viewbox-height: 5;
-    fill: root.fill-color;
-    stroke: Theme.transparent-color;
-    MoveTo { x: 0.5; y: 0.5; }
-    LineTo { x: 7.5; y: 0.5; }
-    LineTo { x: 4.0; y: 4.5; }
-    Close {}
-}
-
 component AuthField inherits Rectangle {
     in-out property <string> text;
     in property <string> placeholder;
@@ -236,35 +222,12 @@ export component LoginScreen inherits Rectangle {
 
         VerticalLayout {
             alignment: center;
-            Rectangle {
-                height: 32px;
-                width: lg-row.preferred-width;
-                border-radius: Theme.radius-sm;
-                background: lg-t.has-hover ? Theme.hover-tint : Theme.transparent-color;
-                lg-row := HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 10px;
-                    spacing: 6px;
-                    alignment: center;
-                    Text {
-                        text: root.language;
-                        color: Theme.text-secondary;
-                        font-family: Theme.font-family;
-                        font-size: Theme.font-sm;
-                        vertical-alignment: center;
-                    }
-                    VerticalLayout {
-                        alignment: center;
-                        LoginCaretDownIcon { fill-color: Theme.text-secondary; }
-                    }
-                }
-                lg-t := TouchArea {
-                    mouse-cursor: pointer;
-                    clicked => {
-                        root.lang-menu-open = !root.lang-menu-open;
-                        login-keys.focus();
-                    }
-                }
+            Text {
+                text: "Русский";
+                color: Theme.text-muted;
+                font-family: Theme.font-family;
+                font-size: Theme.font-sm;
+                vertical-alignment: center;
             }
         }
     }
@@ -532,42 +495,6 @@ export component LoginScreen inherits Rectangle {
         }
     }
 
-    // Language menu popup
-    if root.lang-menu-open: Rectangle {
-        z: 60;
-        background: Theme.transparent-color;
-        TouchArea { clicked => { root.lang-menu-open = false; } }
-        Rectangle {
-            x: parent.width - self.width - 16px;
-            y: 44px;
-            width: 140px;
-            height: lang-vl.preferred-height;
-            border-radius: Theme.radius-sm;
-            background: Theme.bg-popup;
-            border-width: 1px;
-            border-color: Theme.border-default;
-            drop-shadow-blur: 10px;
-            drop-shadow-color: Theme.shadow-md;
-
-            lang-vl := VerticalLayout {
-                padding: 4px;
-                for lg in ["Русский", "English"]: Rectangle {
-                    height: 32px;
-                    border-radius: Theme.radius-xs;
-                    background: root.language == lg ? Theme.bg-selected : (lt.has-hover ? Theme.bg-popup-hover : Theme.transparent-color);
-                    Text { x: 10px; text: lg; color: Theme.text-primary; font-size: Theme.font-sm; vertical-alignment: center; }
-                    lt := TouchArea {
-                        mouse-cursor: pointer;
-                        clicked => {
-                            root.language = lg;
-                            root.lang-menu-open = false;
-                        }
-                    }
-                }
-            }
-        }
-    }
-
     // AuthSettingsDialog inline view
     if root.settings-open: Rectangle {
         background: Theme.auth-bg;
@@ -651,17 +578,14 @@ export component LoginScreen inherits Rectangle {
                         height: 32px;
                         spacing: Theme.space-3;
                         Text { horizontal-stretch: 1; text: "Тип соединения"; color: Theme.text-primary; font-size: Theme.font-md; vertical-alignment: center; }
-                        Text { text: "Автоматически"; color: Theme.text-link; font-size: Theme.font-md; vertical-alignment: center; }
+                        Text { text: "Автоматически"; color: Theme.text-secondary; font-size: Theme.font-md; vertical-alignment: center; }
                     }
 
-                    VerticalLayout {
-                        spacing: 6px;
-                        Text { text: "Учетные данные (необязательно)"; color: Theme.text-secondary; font-size: Theme.font-sm; }
-                        HorizontalLayout {
-                            spacing: Theme.space-2;
-                            AuthField { horizontal-stretch: 1; placeholder: "Логин"; }
-                            AuthField { horizontal-stretch: 1; placeholder: "Пароль"; is-password: true; }
-                        }
+                    HorizontalLayout {
+                        height: 32px;
+                        spacing: Theme.space-3;
+                        Text { horizontal-stretch: 1; text: "Настройка прокси-сервера"; color: Theme.text-muted; font-size: Theme.font-md; vertical-alignment: center; }
+                        Text { text: "В разработке"; color: Theme.text-muted; font-size: Theme.font-xs; vertical-alignment: center; }
                     }
 
                     HorizontalLayout {

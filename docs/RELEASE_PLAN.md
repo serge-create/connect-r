@@ -1,6 +1,6 @@
 # План предрелизной подготовки и выпуска «Коннект-Р»
 
-> **Дата обновления:** 2026-12-30  
+> **Дата обновления:** 2026-12-31  
 > **Целевой продукт:** `Коннект-Р` (`crates/connect-r` на Rust + Slint 1.19.1 поверх единого корневого workspace `connect-sqlite3mc` + `connect-core` + `app-model` + `connect-slint-ui` + `connect-r`).  
 > **Лицензия:** `GPL-3.0-only` (см. [LICENSE](../LICENSE) и [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md)).
 
@@ -10,10 +10,10 @@
 
 | Сценарий выпуска | Статус | Комментарий |
 | --- | --- | --- |
-| **Публичный open-source репозиторий (GitHub)** | **ГОТОВО (Этап 0 + Этап 1 закрыты)** | Закрыты все гейты безопасности, приватности и IP: секреты в OS keyring (`P3.1`), 100% оригинальные иконки и фоны, полная анонимизация тестов/документации, канонический `LICENSE` (`GPL-3.0-only`), `THIRD_PARTY_NOTICES.md`, чистая история Git и рабочие CI/Release workflows. |
+| **Публичный open-source репозиторий (GitHub)** | **ГОТОВО (Этап 0 + Этап 1 + Настройки Волны 1–3 + Security R1/R2 закрыты)** | Закрыты все гейты безопасности, приватности и IP: секреты в OS keyring (`P3.1`), аудит безопасности R1/R2 (JID/origin/URI/SSRF/DACL/symlink/FFI), 100% оригинальные иконки и фоны, полная анонимизация тестов/документации, канонический `LICENSE` (`GPL-3.0-only`), `THIRD_PARTY_NOTICES.md`, чистая история Git и рабочие CI/Release workflows. |
 | **Готовые бинарные релизы Windows (RC / v1.0)** | **ГОТОВО К RC1 (Этап 2 в финале)** | Реализованы `-Profile dist -StaticCrt -Zip -Installer`, Inno Setup 6 (`packaging/connect-r.iss`), `SHA256SUMS.txt` и GitHub Actions; для публичной массовой дистрибуции желательна подпись кода Authenticode (`signtool.exe`). |
 
-Сильная база уже создана, укреплена на Этапе 0 и сведена в единый Cargo workspace: `cargo test --workspace` (**140 passed / 0 failed / 1 ignored** + headless `visual_snapshots`), `clippy -D warnings` = 0, 0 `todo!()`/`unimplemented!()`, низкое потребление памяти (~24 МБ Private RAM и 0% CPU в простое в `software`-режиме), рабочий XMPP over WebSocket, вложения FSApi, Service Desk (Заявки Шаг 1 + Шаг 2) и полноценные Настройки (`P1.4`, `P1.5`, `P1.7`).
+Сильная база уже создана, укреплена на Этапе 0 и сведена в единый Cargo workspace: `cargo test --workspace` (**202 passed / 0 failed / 1 ignored** + headless `visual_snapshots`), `clippy -D warnings` = 0, 0 `todo!()`/`unimplemented!()`, низкое потребление памяти (~24 МБ Private RAM и 0% CPU в простое в `software`-режиме), рабочий XMPP over WebSocket, вложения FSApi, Service Desk (Заявки Шаг 1 + Шаг 2), полностью выверенные Настройки Волн 1–3 (`35 OK / 0 Bug/Mismatch`) и усиление безопасности R1/R2.
 
 ---
 
@@ -66,7 +66,7 @@
 
 ### Этап 0 — Предрелизный рефакторинг и консолидация workspace *(ВЫПОЛНЕН И ВЕРИФИЦИРОВАН 2026-12-29)*
 - [x] Устранены захардкоженные пути разработчика, утечки демо-данных в боевом UI, критичные баги пересылки/заявок/`remember_me`, добавлены файловые логи, crash-hook, Windows-манифест, `VERSIONINFO`, `scripts/build-release.ps1` (`-Profile dist` + `SHA256SUMS.txt`), удалены `ui-qt6/` и `connect-app` (`319586b`, тег `archive/pre-slint-only-2026-12-29`), выполнен переход на единый корневой workspace `connect-r` (`5fc96f5`, `4de8323`) и синхронизирована документация.
-- [x] Независимая верификация пройдена: `cargo test --workspace` **140/140 PASS** (1 ignored), `clippy -D warnings` = **0**, `visual_snapshots` OK, `RT_MANIFEST` и `VERSIONINFO` (`OriginalFilename = connect-r.exe`) подтверждены в `dist\connect-r.exe`.
+- [x] Независимая верификация пройдена: `cargo test --workspace` **202/202 PASS** (1 ignored), `clippy -D warnings` = **0**, `visual_snapshots` OK, `RT_MANIFEST` и `VERSIONINFO` (`OriginalFilename = connect-r.exe`) подтверждены в `dist\connect-r.exe`.
 
 ### Этап 1 — Безопасность, приватность и юридические Go/No-Go гейты *(ВЫПОЛНЕН И ВЕРИФИЦИРОВАН 2026-12-30)*
 - [x] **1. Защита учётных данных (`TASKS.md` `P3.1`):** `token` и `xmpp_password` хранятся в системном хранилище ключей ОС (`SecretStore` / `keyring` v3: Windows Credential Manager / macOS Keychain / Linux Secret Service); `password_md5` больше не сохраняется на диске; реализована прозрачная миграция и затирание устаревших открытых записей в SQLite и полная изоляция `--demo`/`--smoke-check`/`remember_me = false`/тестов через `MemorySecretStore`.

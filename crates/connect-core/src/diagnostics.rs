@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use futures_util::future::join_all;
+use serde::{Deserialize, Serialize};
 use tokio::net::TcpStream;
 use url::Url;
 
@@ -15,7 +16,7 @@ pub const DEFAULT_DOWNLOAD_URL: &str = "https://1c-connect.com/download/";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const HTTPS_TOTAL_TIMEOUT: Duration = Duration::from_secs(15);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostCheckProtocol {
     Https,
     Tcp,
@@ -37,7 +38,7 @@ pub enum HostCheckStatus {
     Unavailable,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HostCheckTarget {
     pub label: String,
     pub host: String,
@@ -227,7 +228,7 @@ pub fn extract_targets_from_servers(servers: &ServersResponse) -> Vec<HostCheckT
     dedup_targets(out)
 }
 
-fn dedup_targets(targets: Vec<HostCheckTarget>) -> Vec<HostCheckTarget> {
+pub(crate) fn dedup_targets(targets: Vec<HostCheckTarget>) -> Vec<HostCheckTarget> {
     let mut seen: HashSet<(String, u16)> = HashSet::new();
     let mut out = Vec::with_capacity(targets.len());
     for t in targets {
@@ -290,6 +291,7 @@ pub async fn probe_single_host(target: &HostCheckTarget) -> HostCheckResult {
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(HTTPS_TOTAL_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(USER_AGENT)
         .build()
         .ok();
@@ -309,6 +311,7 @@ async fn probe_single_host_with_client(
                 None => match reqwest::Client::builder()
                     .connect_timeout(CONNECT_TIMEOUT)
                     .timeout(HTTPS_TOTAL_TIMEOUT)
+                    .redirect(reqwest::redirect::Policy::none())
                     .user_agent(USER_AGENT)
                     .build()
                 {
@@ -411,6 +414,7 @@ pub async fn probe_hosts_parallel(targets: Vec<HostCheckTarget>) -> Vec<HostChec
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(HTTPS_TOTAL_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(USER_AGENT)
         .build()
         .ok();
@@ -420,8 +424,79 @@ pub async fn probe_hosts_parallel(targets: Vec<HostCheckTarget>) -> Vec<HostChec
     join_all(futs).await
 }
 
+fn is_sensitive_param_key(key: &str) -> bool {
+    let kl = key
+        .trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-')
+        .to_ascii_lowercase();
+    kl.contains("password")
+        || kl.contains("passwd")
+        || kl.contains("token")
+        || kl.contains("secret")
+        || kl.contains("authorization")
+        || kl.contains("cookie")
+        || kl == "pwd"
+        || kl == "auth"
+}
+
+fn sanitize_query_or_kv_segment(seg: &str) -> String {
+    let Some((k, v)) = seg.split_once('=') else {
+        return seg.to_string();
+    };
+    if is_sensitive_param_key(k) {
+        let trailing_punct_start = v
+            .rfind(|c: char| !matches!(c, ')' | ']' | '}' | '"' | '\'' | ',' | ';'))
+            .map(|idx| idx + v[idx..].chars().next().map_or(0, char::len_utf8))
+            .unwrap_or(0);
+        let trailing = &v[trailing_punct_start..];
+        format!("{k}=<redacted>{trailing}")
+    } else {
+        seg.to_string()
+    }
+}
+
+fn sanitize_word_kv_params(word: &str) -> String {
+    if !word.contains('=') {
+        return word.to_string();
+    }
+    let (prefix, rest) = match word.split_once('?') {
+        Some((p, q)) => (Some(p), q),
+        None => (None, word),
+    };
+    let (query_body, fragment) = match rest.split_once('#') {
+        Some((q, f)) => (q, Some(f)),
+        None => (rest, None),
+    };
+    let sanitized_query = query_body
+        .split('&')
+        .map(sanitize_query_or_kv_segment)
+        .collect::<Vec<_>>()
+        .join("&");
+    let sanitized_fragment = fragment.map(|f| {
+        if f.contains('=') {
+            f.split('&')
+                .map(sanitize_query_or_kv_segment)
+                .collect::<Vec<_>>()
+                .join("&")
+        } else {
+            f.to_string()
+        }
+    });
+    let mut out = String::with_capacity(word.len());
+    if let Some(p) = prefix {
+        out.push_str(p);
+        out.push('?');
+    }
+    out.push_str(&sanitized_query);
+    if let Some(f) = sanitized_fragment {
+        out.push('#');
+        out.push_str(&f);
+    }
+    out
+}
+
 /// Redacts embedded credentials (`user:pass@`, `Bearer <token>`, `password=...`,
-/// `token=...`) across all URLs before writing diagnostic details into an exportable log file.
+/// `token=...`) across all URLs and query parameters before writing diagnostic
+/// details into an exportable log file.
 pub fn sanitize_log_detail(raw: &str) -> String {
     let mut out = raw.replace(['\r', '\n'], " ");
     // Strip URL userinfo like https://user:secret@host -> https://<redacted>@host
@@ -442,29 +517,34 @@ pub fn sanitize_log_detail(raw: &str) -> String {
             search_from = rest_start + end_rel;
         }
     }
-    // Redact Bearer tokens or key=value secrets
+    // Redact Bearer tokens (including punctuation-wrapped forms like `(Bearer TOK2)`)
+    // and all `&`-separated key=value secret parameters.
     let mut redacted_tokens = Vec::new();
     let mut redact_next = false;
     for word in out.split_whitespace() {
         if redact_next {
-            redacted_tokens.push("<redacted>".to_string());
+            let trailing_start = word
+                .rfind(|c: char| !matches!(c, ')' | ']' | '}' | '"' | '\'' | ',' | ';'))
+                .map(|idx| idx + word[idx..].chars().next().map_or(0, char::len_utf8))
+                .unwrap_or(0);
+            let trailing = &word[trailing_start..];
+            redacted_tokens.push(format!("<redacted>{trailing}"));
             redact_next = false;
             continue;
         }
-        let lower = word.to_ascii_lowercase();
-        if lower == "bearer" {
-            redacted_tokens.push("Bearer".to_string());
+        let trimmed_word = word.trim_matches(|c: char| {
+            matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | '\'' | ',' | ';' | ':')
+        });
+        if trimmed_word.eq_ignore_ascii_case("bearer") {
+            let prefix_len = word
+                .find(|c: char| !matches!(c, '(' | '[' | '{' | '"' | '\''))
+                .unwrap_or(0);
+            let prefix = &word[..prefix_len];
+            redacted_tokens.push(format!("{prefix}Bearer"));
             redact_next = true;
             continue;
         }
-        if let Some((k, _)) = word.split_once('=') {
-            let kl = k.to_ascii_lowercase();
-            if kl.contains("password") || kl.contains("passwd") || kl.contains("token") || kl.contains("secret") {
-                redacted_tokens.push(format!("{k}=<redacted>"));
-                continue;
-            }
-        }
-        redacted_tokens.push(word.to_string());
+        redacted_tokens.push(sanitize_word_kv_params(word));
     }
     redacted_tokens.join(" ")
 }

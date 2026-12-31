@@ -366,8 +366,23 @@ impl WorkerState {
         let Some(msg) = self.active_messages.iter().find(|m| m.id == message_id).cloned() else {
             return;
         };
+        if !crate::state::is_safe_audio_message(&msg) {
+            (self.sink)(AppEvent::ErrorToast(
+                "Заблокировано воспроизведение: файл не имеет допустимого аудио-расширения"
+                    .to_string(),
+            ));
+            return;
+        }
         let path = if let Some(ref lp) = msg.local_path {
-            if std::path::Path::new(lp).exists() {
+            let lp_path = std::path::Path::new(lp);
+            if lp_path.exists() {
+                if !crate::state::has_allowed_audio_extension(lp_path) {
+                    (self.sink)(AppEvent::ErrorToast(
+                        "Заблокировано воспроизведение: недопустимое расширение локального файла"
+                            .to_string(),
+                    ));
+                    return;
+                }
                 PathBuf::from(lp)
             } else {
                 let dest = crate::state::expected_audio_path(&self.config.media_dir, &msg);

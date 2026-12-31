@@ -1,9 +1,12 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 use app_model::media::RgbaFrame;
 use app_model::state::{ChatListItem, MessageItem, TicketDetailVm, TicketSummaryVm};
 use slint::{Image, Model, ModelRc, SharedString, VecModel};
+
+pub const MAX_UI_AVATARS: usize = 256;
+pub const MAX_UI_PREVIEWS: usize = 128;
 
 use crate::{
     ChatItemData, ChatSearchResultData, ClientLineData, CommonGroupData, DeviceItemData,
@@ -18,6 +21,7 @@ use super::helpers::presence_to_code;
 pub enum PendingDeviceTerminate {
     Single(String),
     AllOthers,
+    ClearCache,
 }
 
 pub struct UiModels {
@@ -51,16 +55,19 @@ pub struct UiModels {
     pub last_diagnostics_log: String,
     pub qr_expired_at_ms: Option<i64>,
     pub pending_terminate_device: Option<PendingDeviceTerminate>,
+    pub birthday_notify_days: u32,
     pub chat_index: HashMap<String, usize>,
     pub msg_index: HashMap<String, usize>,
     pub selected_msg_ids: HashSet<String>,
     pub pending_forward_msg_ids: Vec<String>,
     pub picker_selected_keys: HashSet<String>,
     pub avatars: HashMap<String, Image>,
+    pub avatar_order: VecDeque<String>,
     pub chat_avatar_urls: HashMap<String, String>,
     pub msg_avatar_urls: HashMap<String, String>,
     pub client_line_avatar_urls: HashMap<String, String>,
     pub previews: HashMap<String, Image>,
+    pub preview_order: VecDeque<String>,
     pub preview_sizes: HashMap<String, (f32, f32)>,
     pub raw_chats: Vec<ChatListItem>,
     pub active_chat_key: String,
@@ -108,16 +115,19 @@ impl Default for UiModels {
             last_diagnostics_log: String::new(),
             qr_expired_at_ms: None,
             pending_terminate_device: None,
+            birthday_notify_days: 7,
             chat_index: HashMap::new(),
             msg_index: HashMap::new(),
             selected_msg_ids: HashSet::new(),
             pending_forward_msg_ids: Vec::new(),
             picker_selected_keys: HashSet::new(),
             avatars: HashMap::new(),
+            avatar_order: VecDeque::new(),
             chat_avatar_urls: HashMap::new(),
             msg_avatar_urls: HashMap::new(),
             client_line_avatar_urls: HashMap::new(),
             previews: HashMap::new(),
+            preview_order: VecDeque::new(),
             preview_sizes: HashMap::new(),
             raw_chats: Vec::new(),
             active_chat_key: String::new(),
@@ -131,6 +141,113 @@ impl Default for UiModels {
             pending_prepend_height: None,
             pending_scroll_msg: None,
         }
+    }
+}
+
+impl UiModels {
+    pub fn insert_avatar(&mut self, url: String, img: Image) {
+        self.insert_avatar_with_limit(url, img, MAX_UI_AVATARS);
+    }
+
+    pub fn insert_avatar_with_limit(&mut self, url: String, img: Image, limit: usize) {
+        let cap = limit.max(1);
+        if self.avatars.contains_key(&url) {
+            self.avatar_order.retain(|k| k != &url);
+        } else {
+            while self.avatars.len() >= cap {
+                let Some(oldest) = self.avatar_order.pop_front() else {
+                    break;
+                };
+                self.avatars.remove(&oldest);
+            }
+        }
+        self.avatar_order.push_back(url.clone());
+        self.avatars.insert(url, img);
+    }
+
+    pub fn insert_preview(&mut self, message_id: String, img: Image, size: (f32, f32)) {
+        self.insert_preview_with_limit(message_id, img, size, MAX_UI_PREVIEWS);
+    }
+
+    pub fn insert_preview_with_limit(
+        &mut self,
+        message_id: String,
+        img: Image,
+        size: (f32, f32),
+        limit: usize,
+    ) {
+        let cap = limit.max(1);
+        if self.previews.contains_key(&message_id) {
+            self.preview_order.retain(|k| k != &message_id);
+        } else {
+            while self.previews.len() >= cap {
+                let Some(oldest) = self.preview_order.pop_front() else {
+                    break;
+                };
+                self.previews.remove(&oldest);
+                self.preview_sizes.remove(&oldest);
+            }
+        }
+        self.preview_order.push_back(message_id.clone());
+        self.previews.insert(message_id.clone(), img);
+        self.preview_sizes.insert(message_id, size);
+    }
+
+    /// Clears all account/session-scoped models, caches, and transient state on logout
+    /// (`AppEvent::RequireLogin`) while preserving static launch/settings fields.
+    pub fn clear_for_logout(&mut self) {
+        self.chats.set_vec(Vec::new());
+        self.messages.set_vec(Vec::new());
+        self.tickets.set_vec(Vec::new());
+        self.home_tickets.set_vec(Vec::new());
+        self.ticket_statuses.set_vec(Vec::new());
+        self.ticket_kinds.set_vec(Vec::new());
+        self.ticket_types.set_vec(Vec::new());
+        self.ticket_channels.set_vec(Vec::new());
+        self.ticket_executors.set_vec(Vec::new());
+        self.ticket_create_lines.set_vec(Vec::new());
+        self.ticket_create_clients.set_vec(Vec::new());
+        self.ticket_create_kinds.set_vec(Vec::new());
+        self.ticket_create_types.set_vec(Vec::new());
+        self.ticket_files.set_vec(Vec::new());
+        self.ticket_messages.set_vec(Vec::new());
+        self.chat_search_results.set_vec(Vec::new());
+        self.picker_items.set_vec(Vec::new());
+        self.group_picker_items.set_vec(Vec::new());
+        self.side_members.set_vec(Vec::new());
+        self.side_files.set_vec(Vec::new());
+        self.side_common_groups.set_vec(Vec::new());
+        self.mentions.set_vec(Vec::new());
+        self.client_lines.set_vec(Vec::new());
+        self.devices.set_vec(Vec::new());
+        self.host_checks.set_vec(Vec::new());
+        self.last_diagnostics_log.clear();
+        self.qr_expired_at_ms = None;
+        self.pending_terminate_device = None;
+        self.chat_index.clear();
+        self.msg_index.clear();
+        self.selected_msg_ids.clear();
+        self.pending_forward_msg_ids.clear();
+        self.picker_selected_keys.clear();
+        self.avatars.clear();
+        self.avatar_order.clear();
+        self.chat_avatar_urls.clear();
+        self.msg_avatar_urls.clear();
+        self.client_line_avatar_urls.clear();
+        self.previews.clear();
+        self.preview_order.clear();
+        self.preview_sizes.clear();
+        self.raw_chats.clear();
+        self.active_chat_key.clear();
+        self.own_agent_id.clear();
+        self.own_avatar_url = None;
+        self.active_chat_avatar_url = None;
+        self.chat_search_query.clear();
+        self.selected_ticket_id = None;
+        self.viewer_message_id = None;
+        self.viewer_last_frame = None;
+        self.pending_prepend_height = None;
+        self.pending_scroll_msg = None;
     }
 }
 
@@ -363,10 +480,31 @@ pub fn format_selected_ui_messages(models: &UiModels) -> (usize, String) {
     (count, blocks.join("\n\n"))
 }
 
+pub fn refresh_chat_birthdays(models: &UiModels) {
+    let today = chrono::Local::now().date_naive();
+    let window = models.birthday_notify_days;
+    for c in &models.raw_chats {
+        if let Some(&idx) = models.chat_index.get(&c.chat_key) {
+            if let Some(mut row) = models.chats.row_data(idx) {
+                let bday = !c.is_group
+                    && c.birthday
+                        .as_deref()
+                        .map(|b| app_model::is_birthday_within_days(b, today, window))
+                        .unwrap_or(false);
+                if row.has_birthday != bday {
+                    row.has_birthday = bday;
+                    models.chats.set_row_data(idx, row);
+                }
+            }
+        }
+    }
+}
+
 pub fn chat_to_data(
     item: &ChatListItem,
     avatars: &HashMap<String, Image>,
     section_header: &str,
+    birthday_notify_days: u32,
 ) -> ChatItemData {
     let (has_avatar, avatar) = if let Some(ref url) = item.avatar_url {
         if let Some(img) = avatars.get(url) {
@@ -377,6 +515,18 @@ pub fn chat_to_data(
     } else {
         (false, Image::default())
     };
+    let has_birthday = !item.is_group
+        && item
+            .birthday
+            .as_deref()
+            .map(|b| {
+                app_model::is_birthday_within_days(
+                    b,
+                    chrono::Local::now().date_naive(),
+                    birthday_notify_days,
+                )
+            })
+            .unwrap_or(false);
     ChatItemData {
         chat_key: SharedString::from(item.chat_key.as_str()),
         title: SharedString::from(item.title.as_str()),
@@ -387,6 +537,7 @@ pub fn chat_to_data(
         avatar,
         is_group: item.is_group,
         is_mobile: item.is_mobile,
+        has_birthday,
         presence_kind: presence_to_code(item.presence),
         show_presence: !item.is_group,
         last_prefix: SharedString::from(item.last_msg_prefix.as_str()),
@@ -648,4 +799,136 @@ pub fn apply_ticket_detail(ui: &MainWindow, models: &mut UiModels, detail: Ticke
         })
         .collect();
     models.ticket_messages.set_vec(msgs);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[test]
+    fn ui_models_evicts_oldest_avatars_and_previews_at_limit() {
+        let mut m = UiModels::default();
+        m.insert_avatar_with_limit("av1".into(), Image::default(), 2);
+        m.insert_avatar_with_limit("av2".into(), Image::default(), 2);
+        // Touch av1 so av2 becomes oldest
+        m.insert_avatar_with_limit("av1".into(), Image::default(), 2);
+        m.insert_avatar_with_limit("av3".into(), Image::default(), 2);
+        assert_eq!(m.avatars.len(), 2);
+        assert!(m.avatars.contains_key("av1"));
+        assert!(!m.avatars.contains_key("av2"));
+        assert!(m.avatars.contains_key("av3"));
+
+        m.insert_preview_with_limit("m1".into(), Image::default(), (100.0, 80.0), 2);
+        m.insert_preview_with_limit("m2".into(), Image::default(), (120.0, 90.0), 2);
+        m.insert_preview_with_limit("m3".into(), Image::default(), (140.0, 100.0), 2);
+        assert_eq!(m.previews.len(), 2);
+        assert_eq!(m.preview_sizes.len(), 2);
+        assert!(!m.previews.contains_key("m1"));
+        assert!(!m.preview_sizes.contains_key("m1"));
+        assert!(m.previews.contains_key("m2"));
+        assert!(m.previews.contains_key("m3"));
+    }
+
+    #[test]
+    fn ui_models_clear_for_logout_resets_all_session_fields() {
+        let mut m = UiModels {
+            demo_mode: true,
+            birthday_notify_days: 14,
+            ..Default::default()
+        };
+        m.insert_avatar("https://example.test/a.png".into(), Image::default());
+        m.insert_preview("msg-1".into(), Image::default(), (200.0, 120.0));
+        m.viewer_message_id = Some("msg-1".into());
+        m.viewer_last_frame = Some((
+            "secret.png".into(),
+            RgbaFrame {
+                width: 1,
+                height: 1,
+                pixels: Arc::new(vec![0, 0, 0, 255]),
+            },
+        ));
+        m.tickets.push(TicketItemData::default());
+        m.home_tickets.push(TicketItemData::default());
+        m.ticket_statuses.push(TicketOptionData::default());
+        m.ticket_kinds.push(TicketOptionData::default());
+        m.ticket_types.push(TicketOptionData::default());
+        m.ticket_channels.push(TicketOptionData::default());
+        m.ticket_executors.push(TicketOptionData::default());
+        m.ticket_create_lines.push(TicketOptionData::default());
+        m.ticket_create_clients.push(TicketOptionData::default());
+        m.ticket_create_kinds.push(TicketOptionData::default());
+        m.ticket_create_types.push(TicketOptionData::default());
+        m.ticket_files.push(TicketFileData::default());
+        m.ticket_messages.push(TicketMessageData::default());
+        m.chat_search_results.push(ChatSearchResultData::default());
+        m.side_members.push(SideMemberData::default());
+        m.side_files.push(SideFileData::default());
+        m.side_common_groups.push(CommonGroupData::default());
+        m.mentions.push(MentionCandidate::default());
+        m.client_lines.push(ClientLineData::default());
+        m.devices.push(DeviceItemData::default());
+        m.host_checks.push(HostCheckRow::default());
+        m.last_diagnostics_log = "sensitive diagnostic log".into();
+        m.selected_ticket_id = Some("tk-42".into());
+        m.own_agent_id = "me-1".into();
+        m.own_avatar_url = Some("https://example.test/me.png".into());
+        m.active_chat_key = "p2p:u1".into();
+        m.active_chat_avatar_url = Some("https://example.test/u1.png".into());
+        m.chat_search_query = "секрет".into();
+        m.chat_avatar_urls.insert("p2p:u1".into(), "u".into());
+        m.msg_avatar_urls.insert("m1".into(), "u".into());
+        m.client_line_avatar_urls.insert("l1".into(), "u".into());
+        m.qr_expired_at_ms = Some(123456);
+        m.pending_terminate_device = Some(PendingDeviceTerminate::AllOthers);
+        m.pending_prepend_height = Some(420.0);
+        m.pending_scroll_msg = Some(("p2p:u1".into(), "m1".into()));
+
+        m.clear_for_logout();
+
+        assert!(m.demo_mode, "launch flag demo_mode must be preserved");
+        assert_eq!(m.birthday_notify_days, 14, "settings field must be preserved");
+        assert!(m.avatars.is_empty());
+        assert!(m.avatar_order.is_empty());
+        assert!(m.previews.is_empty());
+        assert!(m.preview_order.is_empty());
+        assert!(m.preview_sizes.is_empty());
+        assert!(m.viewer_message_id.is_none());
+        assert!(m.viewer_last_frame.is_none());
+        assert_eq!(m.tickets.row_count(), 0);
+        assert_eq!(m.home_tickets.row_count(), 0);
+        assert_eq!(m.ticket_statuses.row_count(), 0);
+        assert_eq!(m.ticket_kinds.row_count(), 0);
+        assert_eq!(m.ticket_types.row_count(), 0);
+        assert_eq!(m.ticket_channels.row_count(), 0);
+        assert_eq!(m.ticket_executors.row_count(), 0);
+        assert_eq!(m.ticket_create_lines.row_count(), 0);
+        assert_eq!(m.ticket_create_clients.row_count(), 0);
+        assert_eq!(m.ticket_create_kinds.row_count(), 0);
+        assert_eq!(m.ticket_create_types.row_count(), 0);
+        assert_eq!(m.ticket_files.row_count(), 0);
+        assert_eq!(m.ticket_messages.row_count(), 0);
+        assert_eq!(m.chat_search_results.row_count(), 0);
+        assert_eq!(m.side_members.row_count(), 0);
+        assert_eq!(m.side_files.row_count(), 0);
+        assert_eq!(m.side_common_groups.row_count(), 0);
+        assert_eq!(m.mentions.row_count(), 0);
+        assert_eq!(m.client_lines.row_count(), 0);
+        assert_eq!(m.devices.row_count(), 0);
+        assert_eq!(m.host_checks.row_count(), 0);
+        assert!(m.last_diagnostics_log.is_empty());
+        assert!(m.selected_ticket_id.is_none());
+        assert!(m.own_agent_id.is_empty());
+        assert!(m.own_avatar_url.is_none());
+        assert!(m.active_chat_key.is_empty());
+        assert!(m.active_chat_avatar_url.is_none());
+        assert!(m.chat_search_query.is_empty());
+        assert!(m.chat_avatar_urls.is_empty());
+        assert!(m.msg_avatar_urls.is_empty());
+        assert!(m.client_line_avatar_urls.is_empty());
+        assert!(m.qr_expired_at_ms.is_none());
+        assert!(m.pending_terminate_device.is_none());
+        assert!(m.pending_prepend_height.is_none());
+        assert!(m.pending_scroll_msg.is_none());
+    }
 }

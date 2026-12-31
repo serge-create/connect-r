@@ -9,6 +9,7 @@ import {
     MentionCandidate,
     MessageItemData,
     SelectableContactData,
+    SettingsSearchState,
     SideFileData,
     SideMemberData,
     TicketFileData,
@@ -89,6 +90,7 @@ export component MainScreen inherits Rectangle {
     in property <image> chat-avatar;
     in property <bool> chat-is-group: false;
     in property <bool> chat-is-client: false;
+    in-out property <bool> chat-notifications-enabled: true;
     in property <int> chat-presence-kind: 0;
     in property <string> connection-banner: "";
     in property <bool> connection-warning: false;
@@ -124,6 +126,7 @@ export component MainScreen inherits Rectangle {
     property <int> chat-search-focus-seq: 0;
     property <int> ticket-search-focus-seq: 0;
     property <int> remote-search-focus-seq: 0;
+    property <int> settings-search-focus-seq: 0;
     in-out property <string> chat-search-text: "";
     in property <[ChatSearchResultData]> chat-search-results;
 
@@ -229,8 +232,14 @@ export component MainScreen inherits Rectangle {
     in-out property <bool> start-minimized: false;
     in-out property <int> auto-away-idx: 0;
     in-out property <bool> auto-away-menu-open: false;
+    in-out property <bool> away-on-screen-lock: false;
     in-out property <bool> logging-enabled: true;
     in property <string> logs-dir-display: "";
+    in property <bool> has-provided-lines: false;
+    in-out property <int> clients-period-idx: 2;
+    in-out property <bool> clients-period-menu-open: false;
+    in-out property <int> birthday-notify-idx: 4;
+    in-out property <bool> birthday-notify-menu-open: false;
     in property <bool> downloads-custom-mode: false;
     in property <string> downloads-dir-display: "";
     in-out property <int> auto-download-size-idx: 1;
@@ -239,6 +248,11 @@ export component MainScreen inherits Rectangle {
     in-out property <bool> auto-download-ticket: true;
     in-out property <bool> auto-download-personal: true;
     in-out property <bool> auto-download-group: true;
+    in property <string> cache-size-label: "Подсчёт…";
+    in property <bool> cache-busy: false;
+    in-out property <string> settings-search-text: "";
+    in property <SettingsSearchState> settings-search-state;
+    in property <bool> devices-from-cache: false;
     in property <string> current-device-name: "";
     in property <string> current-device-subtitle: "";
     in property <bool> devices-loading: false;
@@ -253,6 +267,7 @@ export component MainScreen inherits Rectangle {
     in-out property <bool> device-confirm-open: false;
     in property <string> device-confirm-title: "";
     in property <string> device-confirm-message: "";
+    in property <string> device-confirm-label: "ЗАВЕРШИТЬ";
 
     // Modals & Popups
     in-out property <bool> status-menu-open: false;
@@ -367,8 +382,11 @@ export component MainScreen inherits Rectangle {
     callback toggle-autostart(bool);
     callback toggle-start-minimized(bool);
     callback auto-away-changed(int);
+    callback toggle-away-on-screen-lock(bool);
     callback toggle-logging(bool);
     callback open-logs-folder();
+    callback clients-period-changed(int);
+    callback birthday-notify-changed(int);
     callback pick-downloads-dir();
     callback reset-downloads-dir();
     callback open-downloads-dir();
@@ -377,6 +395,10 @@ export component MainScreen inherits Rectangle {
     callback toggle-auto-download-ticket(bool);
     callback toggle-auto-download-personal(bool);
     callback toggle-auto-download-group(bool);
+    callback storage-page-opened();
+    callback request-clear-cache();
+    callback settings-search-changed(string);
+    callback toggle-chat-notifications(bool);
     callback open-check-hosts();
     callback load-active-sessions();
     callback request-terminate-device(string, string);
@@ -471,6 +493,8 @@ export component MainScreen inherits Rectangle {
         root.forward-picker-open = false;
         root.theme-menu-open = false;
         root.auto-away-menu-open = false;
+        root.clients-period-menu-open = false;
+        root.birthday-notify-menu-open = false;
         root.auto-download-size-menu-open = false;
         global-keys.focus();
     }
@@ -531,6 +555,10 @@ export component MainScreen inherits Rectangle {
                     }
                     if root.active-section == 5 {
                         root.remote-search-focus-seq += 1;
+                        return accept;
+                    }
+                    if root.active-section == 6 {
+                        root.settings-search-focus-seq += 1;
                         return accept;
                     }
                 }
@@ -597,7 +625,15 @@ export component MainScreen inherits Rectangle {
                 if root.check-hosts-open { root.check-hosts-open = false; global-keys.focus(); return accept; }
                 if root.theme-menu-open { root.theme-menu-open = false; return accept; }
                 if root.auto-away-menu-open { root.auto-away-menu-open = false; return accept; }
+                if root.clients-period-menu-open { root.clients-period-menu-open = false; return accept; }
+                if root.birthday-notify-menu-open { root.birthday-notify-menu-open = false; return accept; }
                 if root.auto-download-size-menu-open { root.auto-download-size-menu-open = false; return accept; }
+                if root.active-section == 6 && root.settings-search-text != "" {
+                    root.settings-search-text = "";
+                    root.settings-search-changed("");
+                    global-keys.focus();
+                    return accept;
+                }
                 if root.ticket-sort-open { root.ticket-sort-open = false; return accept; }
                 if root.ticket-cols-open { root.ticket-cols-open = false; global-keys.focus(); return accept; }
                 if root.ticket-filter-open { root.ticket-filter-open = false; global-keys.focus(); return accept; }
@@ -834,8 +870,14 @@ export component MainScreen inherits Rectangle {
                 start-minimized <=> root.start-minimized;
                 auto-away-idx <=> root.auto-away-idx;
                 auto-away-menu-open <=> root.auto-away-menu-open;
+                away-on-screen-lock <=> root.away-on-screen-lock;
                 logging-enabled <=> root.logging-enabled;
                 logs-dir-display: root.logs-dir-display;
+                has-provided-lines: root.has-provided-lines;
+                clients-period-idx <=> root.clients-period-idx;
+                clients-period-menu-open <=> root.clients-period-menu-open;
+                birthday-notify-idx <=> root.birthday-notify-idx;
+                birthday-notify-menu-open <=> root.birthday-notify-menu-open;
                 downloads-custom-mode: root.downloads-custom-mode;
                 downloads-dir-display: root.downloads-dir-display;
                 auto-download-size-idx <=> root.auto-download-size-idx;
@@ -844,7 +886,13 @@ export component MainScreen inherits Rectangle {
                 auto-download-ticket <=> root.auto-download-ticket;
                 auto-download-personal <=> root.auto-download-personal;
                 auto-download-group <=> root.auto-download-group;
+                cache-size-label: root.cache-size-label;
+                cache-busy: root.cache-busy;
+                search-text <=> root.settings-search-text;
+                search-focus-seq: root.settings-search-focus-seq;
+                search-state: root.settings-search-state;
                 is-online: root.xmpp-connected;
+                devices-from-cache: root.devices-from-cache;
                 current-device-name: root.current-device-name;
                 current-device-subtitle: root.current-device-subtitle;
                 devices-loading: root.devices-loading;
@@ -859,8 +907,11 @@ export component MainScreen inherits Rectangle {
                 toggle-autostart(v) => { root.toggle-autostart(v); }
                 toggle-start-minimized(v) => { root.toggle-start-minimized(v); }
                 auto-away-changed(idx) => { root.auto-away-changed(idx); }
+                toggle-away-on-screen-lock(v) => { root.toggle-away-on-screen-lock(v); }
                 toggle-logging(v) => { root.toggle-logging(v); }
                 open-logs-folder => { root.open-logs-folder(); }
+                clients-period-changed(idx) => { root.clients-period-changed(idx); }
+                birthday-notify-changed(idx) => { root.birthday-notify-changed(idx); }
                 pick-downloads-dir => { root.pick-downloads-dir(); }
                 reset-downloads-dir => { root.reset-downloads-dir(); }
                 open-downloads-dir => { root.open-downloads-dir(); }
@@ -869,6 +920,9 @@ export component MainScreen inherits Rectangle {
                 toggle-auto-download-ticket(v) => { root.toggle-auto-download-ticket(v); }
                 toggle-auto-download-personal(v) => { root.toggle-auto-download-personal(v); }
                 toggle-auto-download-group(v) => { root.toggle-auto-download-group(v); }
+                storage-page-opened => { root.storage-page-opened(); }
+                request-clear-cache => { root.request-clear-cache(); }
+                search-changed(q) => { root.settings-search-changed(q); }
                 open-check-hosts => { root.open-check-hosts(); }
                 devices-page-opened => { root.load-active-sessions(); }
                 refresh-devices => { root.load-active-sessions(); }
@@ -1193,6 +1247,7 @@ export component MainScreen inherits Rectangle {
                     has-avatar: root.chat-has-avatar;
                     avatar: root.chat-avatar;
                     presence-kind: root.chat-presence-kind;
+                    group-notifications <=> root.chat-notifications-enabled;
                     members: root.side-members;
                     files: root.side-files;
                     common-groups: root.side-common-groups;
@@ -1205,6 +1260,7 @@ export component MainScreen inherits Rectangle {
                         root.side-panel-open = false;
                         root.create-group-open = true;
                     }
+                    toggle-group-notifications(v) => { root.toggle-chat-notifications(v); }
                 }
                     }
 
@@ -1362,6 +1418,7 @@ export component MainScreen inherits Rectangle {
         open <=> root.device-confirm-open;
         title: root.device-confirm-title;
         message: root.device-confirm-message;
+        confirm-label: root.device-confirm-label;
         confirmed => { root.confirm-terminate-devices(); }
         cancelled => { root.cancel-terminate-devices(); }
     }

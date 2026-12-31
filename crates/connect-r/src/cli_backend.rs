@@ -199,21 +199,66 @@ impl slint::winit_030::CustomApplicationHandler for FrameTimingHandler {
 }
 
 #[cfg(windows)]
-fn probe_opengl_dll() -> Result<(), String> {
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
+/// Restricts default Windows DLL search order for this process strictly to
+/// `%SystemRoot%\System32` so dynamic loads cannot be hijacked from CWD or the
+/// executable directory (CWE-427).
+#[cfg(windows)]
+pub(crate) fn harden_dll_search_path() -> bool {
     extern "system" {
-        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut core::ffi::c_void;
+        fn SetDefaultDllDirectories(directory_flags: u32) -> i32;
+    }
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) != 0 }
+}
+
+#[cfg(not(windows))]
+pub(crate) fn harden_dll_search_path() -> bool {
+    true
+}
+
+#[cfg(windows)]
+fn probe_system32_dll(dll_name: &str) -> Result<PathBuf, String> {
+    use std::os::windows::ffi::OsStringExt;
+    extern "system" {
+        fn LoadLibraryExW(
+            lp_lib_file_name: *const u16,
+            h_file: *mut core::ffi::c_void,
+            dw_flags: u32,
+        ) -> *mut core::ffi::c_void;
+        fn GetModuleFileNameW(
+            h_module: *mut core::ffi::c_void,
+            lp_filename: *mut u16,
+            n_size: u32,
+        ) -> u32;
         fn FreeLibrary(h_lib_module: *mut core::ffi::c_void) -> i32;
     }
-    let name: Vec<u16> = "opengl32.dll\0".encode_utf16().collect();
-    let h = unsafe { LoadLibraryW(name.as_ptr()) };
+    let name: Vec<u16> = dll_name.encode_utf16().chain(std::iter::once(0)).collect();
+    let h = unsafe {
+        LoadLibraryExW(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            LOAD_LIBRARY_SEARCH_SYSTEM32,
+        )
+    };
     if h.is_null() {
-        Err("opengl32.dll failed to load".to_string())
-    } else {
-        unsafe {
-            FreeLibrary(h);
-        }
-        Ok(())
+        return Err(format!("{dll_name} failed to load from System32"));
     }
+    let mut path_buf = vec![0u16; 1024];
+    let len = unsafe { GetModuleFileNameW(h, path_buf.as_mut_ptr(), path_buf.len() as u32) } as usize;
+    unsafe {
+        FreeLibrary(h);
+    }
+    if len == 0 || len >= path_buf.len() {
+        return Err(format!("{dll_name} loaded but module path unavailable"));
+    }
+    path_buf.truncate(len);
+    Ok(PathBuf::from(std::ffi::OsString::from_wide(&path_buf)))
+}
+
+#[cfg(windows)]
+fn probe_opengl_dll() -> Result<(), String> {
+    probe_system32_dll("opengl32.dll").map(|_| ())
 }
 
 #[cfg(not(windows))]
@@ -338,6 +383,45 @@ pub(crate) fn write_metrics_file(path: &Option<PathBuf>, json: &str) {
             let _ = std::fs::create_dir_all(parent);
         }
         let _ = std::fs::write(p, json);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+    use std::os::windows::ffi::OsStringExt;
+
+    fn get_system32_dir() -> PathBuf {
+        extern "system" {
+            fn GetSystemDirectoryW(lp_buffer: *mut u16, u_size: u32) -> u32;
+        }
+        let mut buf = vec![0u16; 260];
+        let len = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        assert!(len > 0 && len < buf.len());
+        buf.truncate(len);
+        PathBuf::from(std::ffi::OsString::from_wide(&buf))
+    }
+
+    #[test]
+    fn dll_search_path_hardening_and_system32_opengl_probe() {
+        assert!(
+            harden_dll_search_path(),
+            "SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) must succeed"
+        );
+
+        let resolved = probe_system32_dll("opengl32.dll")
+            .expect("opengl32.dll must resolve from System32");
+        let sys_dir = get_system32_dir()
+            .to_string_lossy()
+            .to_ascii_lowercase();
+        let resolved_str = resolved.to_string_lossy().to_ascii_lowercase();
+        assert!(
+            resolved_str.starts_with(&sys_dir),
+            "expected opengl32.dll strictly under {sys_dir}, got {resolved_str}"
+        );
+
+        // Non-system decoy DLL name must never resolve via System32-only search.
+        assert!(probe_system32_dll("connect_r_nonexistent_decoy_hijack_test.dll").is_err());
     }
 }
 

@@ -354,6 +354,7 @@ pub(crate) fn spawn_scene_driver(
                     run_ui(Box::new(|w| {
                         w.set_active_section(6);
                         w.set_settings_page(5);
+                        w.invoke_storage_page_opened();
                     }));
                 }
                 "settings_remote" => {

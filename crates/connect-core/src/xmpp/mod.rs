@@ -1,4 +1,4 @@
-mod dispatch;
+pub(crate) mod dispatch;
 mod encode;
 mod parse;
 mod sasl;
@@ -18,8 +18,10 @@ use crate::APP_VERSION;
 pub use encode::*;
 pub use parse::parse_stanza_frame;
 pub use sasl::{
-    build_digest_md5_response, build_digest_md5_sasl_payload, parse_digest_challenge,
-    parse_jid_localpart, parse_jid_resource, xml_escape, xmpp_timestamp_to_iso,
+    build_digest_md5_first_response, build_digest_md5_response, build_digest_md5_rspauth,
+    build_digest_md5_sasl_payload, parse_digest_challenge, parse_jid_localpart,
+    parse_jid_resource, verify_digest_md5_rspauth, xml_escape, xmpp_timestamp_to_iso,
+    DigestMd5PendingAuth,
 };
 pub use transport::{reconnect_delay_with_jitter, run_xmpp_loop};
 
@@ -183,7 +185,7 @@ impl SessionCloseReason {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum RealtimeEvent {
     Connected,
     Disconnected {
@@ -234,6 +236,10 @@ pub enum RealtimeEvent {
         chat_key: String,
         message_id: String,
     },
+    ConferenceNotificationsChanged {
+        chat_key: String,
+        notifications_enabled: bool,
+    },
     TicketChanged {
         ticket_id: String,
     },
@@ -260,6 +266,153 @@ pub enum RealtimeEvent {
     SessionClosed {
         reason: SessionCloseReason,
     },
+}
+
+impl std::fmt::Debug for RealtimeEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Connected => f.write_str("Connected"),
+            Self::Disconnected { reason } => f
+                .debug_struct("Disconnected")
+                .field("reason", reason)
+                .finish(),
+            Self::Message { chat_key, message } => f
+                .debug_struct("Message")
+                .field("chat_key", chat_key)
+                .field("message", message)
+                .finish(),
+            Self::MessageEcho {
+                chat_key,
+                message_id,
+            } => f
+                .debug_struct("MessageEcho")
+                .field("chat_key", chat_key)
+                .field("message_id", message_id)
+                .finish(),
+            Self::ReadReceipt {
+                chat_key,
+                message_id,
+                author_id,
+                receiver_id,
+                remaining_unread,
+            } => f
+                .debug_struct("ReadReceipt")
+                .field("chat_key", chat_key)
+                .field("message_id", message_id)
+                .field("author_id", author_id)
+                .field("receiver_id", receiver_id)
+                .field("remaining_unread", remaining_unread)
+                .finish(),
+            Self::MessageUpdated {
+                chat_key,
+                message_id,
+                text,
+            } => f
+                .debug_struct("MessageUpdated")
+                .field("chat_key", chat_key)
+                .field("message_id", message_id)
+                .field("text", text)
+                .finish(),
+            Self::MessageRemoved {
+                chat_key,
+                message_id,
+            } => f
+                .debug_struct("MessageRemoved")
+                .field("chat_key", chat_key)
+                .field("message_id", message_id)
+                .finish(),
+            Self::Typing {
+                chat_key,
+                agent_id,
+                user_id,
+                service_id,
+            } => f
+                .debug_struct("Typing")
+                .field("chat_key", chat_key)
+                .field("agent_id", agent_id)
+                .field("user_id", user_id)
+                .field("service_id", service_id)
+                .finish(),
+            Self::Presence {
+                agent_id,
+                status,
+                resource,
+                in_call,
+            } => f
+                .debug_struct("Presence")
+                .field("agent_id", agent_id)
+                .field("status", status)
+                .field("resource", resource)
+                .field("in_call", in_call)
+                .finish(),
+            Self::PinChanged {
+                chat_key,
+                message_id,
+                pinned,
+            } => f
+                .debug_struct("PinChanged")
+                .field("chat_key", chat_key)
+                .field("message_id", message_id)
+                .field("pinned", pinned)
+                .finish(),
+            Self::ReactionChanged {
+                chat_key,
+                message_id,
+            } => f
+                .debug_struct("ReactionChanged")
+                .field("chat_key", chat_key)
+                .field("message_id", message_id)
+                .finish(),
+            Self::ConferenceNotificationsChanged {
+                chat_key,
+                notifications_enabled,
+            } => f
+                .debug_struct("ConferenceNotificationsChanged")
+                .field("chat_key", chat_key)
+                .field("notifications_enabled", notifications_enabled)
+                .finish(),
+            Self::TicketChanged { ticket_id } => f
+                .debug_struct("TicketChanged")
+                .field("ticket_id", ticket_id)
+                .finish(),
+            Self::TicketMessage { ticket_id, message } => f
+                .debug_struct("TicketMessage")
+                .field("ticket_id", ticket_id)
+                .field("message", message)
+                .finish(),
+            Self::TicketMessageUpdated {
+                ticket_id,
+                message_id,
+                text,
+            } => f
+                .debug_struct("TicketMessageUpdated")
+                .field("ticket_id", ticket_id)
+                .field("message_id", message_id)
+                .field("text", text)
+                .finish(),
+            Self::TicketMessageRemoved {
+                ticket_id,
+                message_id,
+            } => f
+                .debug_struct("TicketMessageRemoved")
+                .field("ticket_id", ticket_id)
+                .field("message_id", message_id)
+                .finish(),
+            Self::TicketDataChanged => f.write_str("TicketDataChanged"),
+            Self::NeedsRefresh { chat_key } => f
+                .debug_struct("NeedsRefresh")
+                .field("chat_key", chat_key)
+                .finish(),
+            Self::SessionTokenKilled { token: _ } => f
+                .debug_struct("SessionTokenKilled")
+                .field("token", &"<redacted>")
+                .finish(),
+            Self::SessionClosed { reason } => f
+                .debug_struct("SessionClosed")
+                .field("reason", reason)
+                .finish(),
+        }
+    }
 }
 
 pub enum XmppCommand {
@@ -294,6 +447,7 @@ pub struct ParsedPresence {
     pub is_muc: bool,
     pub status_value: Option<i32>,
     pub in_call: bool,
+    pub is_auto: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

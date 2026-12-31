@@ -5,13 +5,20 @@ use std::sync::{Arc, Mutex};
 
 use connect_core::{md5_hex, ChatMessage, ConnectService};
 use image::imageops::FilterType;
-use image::{GenericImageView, ImageFormat, Rgba, RgbaImage};
+use image::{GenericImageView, ImageFormat, ImageReader, Limits, Rgba, RgbaImage};
+use tokio::sync::Semaphore;
 use tracing::warn;
 
 pub const DEFAULT_MEDIA_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024; // 64 MiB RGBA
 pub const AVATAR_DECODE_SIZE: u32 = 88;
 pub const PREVIEW_MAX_SIDE: u32 = 360;
 pub const FULL_IMAGE_MAX_SIDE: u32 = 1600;
+pub const MAX_IMAGE_DIMENSION: u32 = 8192;
+pub const MAX_IMAGE_DECODE_ALLOC_BYTES: u64 = 64 * 1024 * 1024;
+pub const MAX_LOCAL_IMAGE_FILE_BYTES: u64 = 16 * 1024 * 1024;
+pub const MAX_CONCURRENT_IMAGE_DECODES: usize = 4;
+
+const MEDIA_DISK_CACHE_SUBDIRS: [&str; 4] = ["avatars", "previews", "audio", "clipboard"];
 
 #[derive(Debug, Clone)]
 pub struct RgbaFrame {
@@ -138,10 +145,12 @@ impl LruCache {
 
 #[derive(Clone)]
 pub struct MediaManager {
+    base_dir: PathBuf,
     avatars_dir: PathBuf,
     previews_dir: PathBuf,
     cache: Arc<Mutex<LruCache>>,
     in_flight: Arc<Mutex<std::collections::HashSet<String>>>,
+    decode_semaphore: Arc<Semaphore>,
 }
 
 impl MediaManager {
@@ -149,8 +158,10 @@ impl MediaManager {
         Self {
             avatars_dir: base_dir.join("avatars"),
             previews_dir: base_dir.join("previews"),
+            base_dir,
             cache: Arc::new(Mutex::new(LruCache::new(max_bytes))),
             in_flight: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            decode_semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_IMAGE_DECODES)),
         }
     }
 
@@ -158,6 +169,49 @@ impl MediaManager {
         if let Ok(mut c) = self.cache.lock() {
             c.clear();
         }
+    }
+
+    /// Removes cached files inside `media/{avatars,previews,audio,clipboard}` without
+    /// touching user downloads or following symlinks/junctions.
+    pub fn clear_disk_cache(&self) {
+        for sub in MEDIA_DISK_CACHE_SUBDIRS {
+            let dir = self.base_dir.join(sub);
+            if !dir.exists() {
+                continue;
+            }
+            if std::fs::symlink_metadata(&dir)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let Ok(ft) = entry.file_type() else {
+                    continue;
+                };
+                if ft.is_symlink() {
+                    continue;
+                }
+                let p = entry.path();
+                if ft.is_file() {
+                    if let Err(e) = std::fs::remove_file(&p) {
+                        warn!(path = %p.display(), error = %e, "Failed to remove cached media file");
+                    }
+                } else if ft.is_dir() {
+                    if let Err(e) = std::fs::remove_dir_all(&p) {
+                        warn!(path = %p.display(), error = %e, "Failed to remove cached media directory");
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn clear_all(&self) {
+        self.clear_memory();
+        self.clear_disk_cache();
     }
 
     pub fn get_cached(&self, cache_key: &str) -> Option<RgbaFrame> {
@@ -177,9 +231,9 @@ impl MediaManager {
             return None;
         }
         let disk_path = self.avatars_dir.join(format!("{}.img", md5_hex(trimmed)));
-        let raw = match tokio::fs::read(&disk_path).await {
-            Ok(b) if !b.is_empty() => Ok(b),
-            _ => match service.fetch_media_bytes(trimmed).await {
+        let raw = match read_bounded_local_file(&disk_path, MAX_LOCAL_IMAGE_FILE_BYTES).await {
+            Some(b) => Ok(b),
+            None => match service.fetch_media_bytes(trimmed).await {
                 Ok(b) => {
                     write_cache_atomic(&disk_path, &b).await;
                     Ok(b)
@@ -188,10 +242,16 @@ impl MediaManager {
             },
         };
         let frame = match raw {
-            Ok(bytes) => tokio::task::spawn_blocking(move || decode_circular_avatar(&bytes, AVATAR_DECODE_SIZE))
+            Ok(bytes) => {
+                let _permit = self.decode_semaphore.clone().acquire_owned().await.ok();
+                tokio::task::spawn_blocking(move || {
+                    let _guard = _permit;
+                    decode_circular_avatar(&bytes, AVATAR_DECODE_SIZE)
+                })
                 .await
                 .ok()
-                .and_then(|r| r.ok()),
+                .and_then(|r| r.ok())
+            }
             Err(e) => {
                 warn!(error = %e, "avatar fetch failed");
                 None
@@ -219,7 +279,9 @@ impl MediaManager {
         let frame = match raw {
             Ok(bytes) => {
                 let disk_copy = disk_path.clone();
+                let _permit = self.decode_semaphore.clone().acquire_owned().await.ok();
                 tokio::task::spawn_blocking(move || {
+                    let _guard = _permit;
                     let frame = decode_resized_rgba(&bytes, PREVIEW_MAX_SIDE)?;
                     save_thumbnail_if_missing(&disk_copy, &frame);
                     Ok::<RgbaFrame, String>(frame)
@@ -253,10 +315,16 @@ impl MediaManager {
         let disk_path = self.previews_dir.join(format!("{}_full.img", md5_hex(&msg.id)));
         let raw = load_message_image_bytes(&disk_path, msg, service, true).await;
         let frame = match raw {
-            Ok(bytes) => tokio::task::spawn_blocking(move || decode_resized_rgba(&bytes, FULL_IMAGE_MAX_SIDE))
+            Ok(bytes) => {
+                let _permit = self.decode_semaphore.clone().acquire_owned().await.ok();
+                tokio::task::spawn_blocking(move || {
+                    let _guard = _permit;
+                    decode_resized_rgba(&bytes, FULL_IMAGE_MAX_SIDE)
+                })
                 .await
                 .ok()
-                .and_then(|r| r.ok()),
+                .and_then(|r| r.ok())
+            }
             Err(_) => None,
         };
         self.end_flight(&key);
@@ -282,6 +350,27 @@ impl MediaManager {
     }
 }
 
+async fn read_bounded_local_file(path: &Path, max_bytes: u64) -> Option<Vec<u8>> {
+    let meta = tokio::fs::metadata(path).await.ok()?;
+    if !meta.is_file() || meta.len() == 0 {
+        return None;
+    }
+    if meta.len() > max_bytes {
+        warn!(
+            path = %path.display(),
+            bytes = meta.len(),
+            max_bytes,
+            "Skipping oversized local image file"
+        );
+        return None;
+    }
+    let bytes = tokio::fs::read(path).await.ok()?;
+    if bytes.is_empty() || bytes.len() as u64 > max_bytes {
+        return None;
+    }
+    Some(bytes)
+}
+
 async fn load_message_image_bytes(
     disk_path: &Path,
     msg: &ChatMessage,
@@ -289,16 +378,24 @@ async fn load_message_image_bytes(
     prefer_full: bool,
 ) -> Result<Vec<u8>, String> {
     if let Some(ref lp) = msg.local_path {
-        if let Ok(b) = tokio::fs::read(lp).await {
-            if !b.is_empty() {
-                return Ok(b);
+        let lp_path = Path::new(lp);
+        if let Ok(meta) = tokio::fs::metadata(lp_path).await {
+            if meta.is_file() && meta.len() > MAX_LOCAL_IMAGE_FILE_BYTES {
+                warn!(
+                    path = %lp_path.display(),
+                    bytes = meta.len(),
+                    limit = MAX_LOCAL_IMAGE_FILE_BYTES,
+                    "Refusing to read oversized msg.local_path image"
+                );
+                return Err("Изображение превышает допустимый размер".to_string());
             }
         }
-    }
-    if let Ok(b) = tokio::fs::read(disk_path).await {
-        if !b.is_empty() {
+        if let Some(b) = read_bounded_local_file(lp_path, MAX_LOCAL_IMAGE_FILE_BYTES).await {
             return Ok(b);
         }
+    }
+    if let Some(b) = read_bounded_local_file(disk_path, MAX_LOCAL_IMAGE_FILE_BYTES).await {
+        return Ok(b);
     }
     if !prefer_full {
         if let Some(ref pu) = msg.preview_url {
@@ -357,9 +454,25 @@ async fn write_cache_atomic(disk_path: &Path, bytes: &[u8]) {
     }
 }
 
+fn decode_image_with_limits(bytes: &[u8]) -> Result<image::DynamicImage, String> {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_DECODE_ALLOC_BYTES);
+
+    let mut reader = ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?;
+    reader.limits(limits);
+    reader.decode().map_err(|e| e.to_string())
+}
+
 pub fn decode_circular_avatar(bytes: &[u8], size: u32) -> Result<RgbaFrame, String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let img = decode_image_with_limits(bytes)?;
     let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return Err("empty image dimensions".to_string());
+    }
     let side = w.min(h).max(1);
     let x0 = (w - side) / 2;
     let y0 = (h - side) / 2;
@@ -387,8 +500,11 @@ pub fn decode_circular_avatar(bytes: &[u8], size: u32) -> Result<RgbaFrame, Stri
 }
 
 pub fn decode_resized_rgba(bytes: &[u8], max_side: u32) -> Result<RgbaFrame, String> {
-    let img = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+    let img = decode_image_with_limits(bytes)?;
     let (w, h) = img.dimensions();
+    if w == 0 || h == 0 {
+        return Err("empty image dimensions".to_string());
+    }
     let longest = w.max(h);
     let rgba = if longest > max_side {
         let scale = max_side as f32 / longest as f32;
@@ -508,5 +624,146 @@ mod tests {
         assert_eq!((second.width, second.height), (200, 100));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    fn png_crc32(data: &[u8]) -> u32 {
+        let mut crc: u32 = 0xFFFF_FFFF;
+        for &b in data {
+            crc ^= u32::from(b);
+            for _ in 0..8 {
+                if (crc & 1) != 0 {
+                    crc = (crc >> 1) ^ 0xEDB8_8320;
+                } else {
+                    crc >>= 1;
+                }
+            }
+        }
+        !crc
+    }
+
+    fn append_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], payload: &[u8]) {
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend_from_slice(chunk_type);
+        out.extend_from_slice(payload);
+        let crc = png_crc32(&out[start..]);
+        out.extend_from_slice(&crc.to_be_bytes());
+    }
+
+    fn make_synthetic_png_bomb(width: u32, height: u32) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"\x89PNG\r\n\x1a\n");
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.push(8); // bit depth
+        ihdr.push(6); // color type RGBA
+        ihdr.push(0); // compression
+        ihdr.push(0); // filter
+        ihdr.push(0); // interlace
+        append_png_chunk(&mut out, b"IHDR", &ihdr);
+        append_png_chunk(&mut out, b"IDAT", &[0x78, 0x9C, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        append_png_chunk(&mut out, b"IEND", &[]);
+        out
+    }
+
+    #[test]
+    fn decode_rejects_png_bomb_16000x16000_without_large_alloc() {
+        let bomb = make_synthetic_png_bomb(16_000, 16_000);
+        assert!(bomb.len() < 256, "synthetic bomb must stay tiny");
+
+        let err_preview = decode_resized_rgba(&bomb, PREVIEW_MAX_SIDE)
+            .expect_err("16000x16000 PNG bomb must be rejected by decode_resized_rgba");
+        assert!(!err_preview.is_empty());
+
+        let err_avatar = decode_circular_avatar(&bomb, AVATAR_DECODE_SIZE)
+            .expect_err("16000x16000 PNG bomb must be rejected by decode_circular_avatar");
+        assert!(!err_avatar.is_empty());
+    }
+
+    #[test]
+    fn oversized_local_image_path_is_rejected_before_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = tmp.path().join("test.db");
+        let huge_path = tmp.path().join("huge.png");
+        let f = std::fs::File::create(&huge_path).unwrap();
+        f.set_len(MAX_LOCAL_IMAGE_FILE_BYTES + 4096).unwrap();
+        drop(f);
+
+        let svc = connect_core::ConnectService::open_with_secret_store(
+            &db,
+            std::sync::Arc::new(connect_core::MemorySecretStore::new()),
+        )
+        .unwrap();
+        let mgr = MediaManager::new(tmp.path().join("media"), 4 * 1024 * 1024);
+        let msg = ChatMessage {
+            id: "huge-local-1".into(),
+            chat_key: "p2p:1".into(),
+            author_id: "u1".into(),
+            author_name: "Автор".into(),
+            author_avatar_url: None,
+            text: String::new(),
+            raw_message: None,
+            time: "2026-12-27T10:00:00Z".into(),
+            read_time: None,
+            state: "sent".into(),
+            msg_type: 70,
+            is_outgoing: false,
+            file_id: None,
+            file_name: Some("huge.png".into()),
+            file_url: None,
+            file_size: None,
+            local_path: Some(huge_path.to_string_lossy().to_string()),
+            is_edited: false,
+            is_pinned: false,
+            reply_to_id: None,
+            reply_preview: None,
+            forward_from: None,
+            reactions: Vec::new(),
+            preview_url: None,
+            audio_duration: None,
+        };
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        assert!(rt.block_on(mgr.fetch_full_image(&msg, &svc)).is_none());
+        assert!(rt.block_on(mgr.fetch_preview(&msg, &svc)).is_none());
+    }
+
+    #[test]
+    fn media_manager_clear_all_purges_memory_and_disk_cache_dirs_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let media_dir = tmp.path().join("media");
+        for sub in ["avatars", "previews", "audio", "clipboard", "downloads"] {
+            let d = media_dir.join(sub);
+            std::fs::create_dir_all(&d).unwrap();
+            std::fs::write(d.join("sample.dat"), b"secret-media").unwrap();
+        }
+        let mgr = MediaManager::new(media_dir.clone(), 4 * 1024 * 1024);
+        {
+            let mut guard = mgr.cache.lock().unwrap();
+            guard.insert(
+                "av:https://example.test/a.png".to_string(),
+                RgbaFrame {
+                    width: 2,
+                    height: 2,
+                    pixels: Arc::new(vec![1u8; 16]),
+                },
+            );
+        }
+        assert!(mgr.get_cached("av:https://example.test/a.png").is_some());
+
+        mgr.clear_all();
+
+        assert!(mgr.get_cached("av:https://example.test/a.png").is_none());
+        for sub in ["avatars", "previews", "audio", "clipboard"] {
+            assert!(
+                !media_dir.join(sub).join("sample.dat").exists(),
+                "expected media/{sub}/sample.dat to be removed on clear_all"
+            );
+        }
+        assert!(
+            media_dir.join("downloads").join("sample.dat").exists(),
+            "user downloads must not be deleted by media cache clear"
+        );
     }
 }

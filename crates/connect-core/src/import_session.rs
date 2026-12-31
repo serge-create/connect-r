@@ -35,18 +35,9 @@ impl std::fmt::Debug for DetectedOriginalSession {
 }
 
 #[cfg(any(test, feature = "test-utils"))]
-extern "C" {
-    fn connect_mc_count_tables(
-        db_path_utf8: *const c_char,
-        key_utf8: *const c_char,
-        out_count: *mut c_int,
-        err_buf: *mut c_char,
-        err_buf_len: usize,
-    ) -> c_int;
-}
+use connect_sqlite3mc::{connect_mc_count_tables, connect_mc_exec_encrypted};
 use connect_sqlite3mc::{
-    connect_mc_exec_encrypted, connect_mc_free_shared_settings, connect_mc_read_shared_settings,
-    ConnectMcSharedSettings,
+    connect_mc_free_shared_settings, connect_mc_read_shared_settings, ConnectMcSharedSettings,
 };
 
 /// Canonical path to original 1C-Connect Desktop's `shared.settings` on Windows:
@@ -205,8 +196,94 @@ fn copy_file_shared(src: &Path, dst: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn snapshot_sqlite_triad(src_db: &Path) -> Result<(tempfile::TempDir, PathBuf), ConnectError> {
-    let tmp = tempfile::tempdir()
+/// Private directory inside `default_data_dir()` used for temporary
+/// `shared.settings` snapshots so decrypted/copied session databases never land
+/// in a shared `%TEMP%` folder.
+pub fn import_snapshots_dir() -> PathBuf {
+    crate::default_data_dir().join("import_snapshots")
+}
+
+fn is_symlink_or_reparse_point(meta: &std::fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Removes any orphaned temporary snapshot directories left inside `snap_root`
+/// (e.g. after an abnormal termination / `panic = "abort"`), refusing to
+/// traverse symlinks or NTFS junctions.
+pub fn cleanup_orphaned_import_snapshots_in(snap_root: &Path) {
+    let Ok(root_meta) = std::fs::symlink_metadata(snap_root) else {
+        return;
+    };
+    if is_symlink_or_reparse_point(&root_meta) || !root_meta.is_dir() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(snap_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_snap = entry
+            .file_name()
+            .to_str()
+            .is_some_and(|n| n.starts_with("snap-"));
+        if !is_snap {
+            continue;
+        }
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
+        let p = entry.path();
+        let Ok(meta) = std::fs::symlink_metadata(&p) else {
+            continue;
+        };
+        if is_symlink_or_reparse_point(&meta) {
+            continue;
+        }
+        if meta.is_dir() {
+            let _ = std::fs::remove_dir_all(&p);
+        } else {
+            let _ = std::fs::remove_file(&p);
+        }
+    }
+}
+
+/// Removes orphaned temporary import snapshots under `default_data_dir()/import_snapshots`.
+pub fn cleanup_orphaned_import_snapshots() {
+    cleanup_orphaned_import_snapshots_in(&import_snapshots_dir());
+}
+
+fn ensure_private_snapshot_root(snap_root: &Path) -> Result<(), ConnectError> {
+    std::fs::create_dir_all(snap_root)
+        .map_err(|e| ConnectError::Storage(format!("create private snapshot root: {e}")))?;
+    if let Err(err) = crate::apply_owner_only_dacl(snap_root) {
+        tracing::warn!(
+            path = %snap_root.display(),
+            error = %err,
+            "Failed to apply owner-only DACL to import snapshot directory"
+        );
+    }
+    Ok(())
+}
+
+pub(crate) fn snapshot_sqlite_triad(src_db: &Path) -> Result<(tempfile::TempDir, PathBuf), ConnectError> {
+    let snap_root = import_snapshots_dir();
+    ensure_private_snapshot_root(&snap_root)?;
+    let tmp = tempfile::Builder::new()
+        .prefix("snap-")
+        .tempdir_in(&snap_root)
         .map_err(|e| ConnectError::Storage(format!("create temp snapshot dir: {e}")))?;
     let file_name = src_db
         .file_name()
@@ -374,6 +451,7 @@ pub fn count_encrypted_sqlite3mc_tables(db_path: &Path) -> Result<i32, ConnectEr
 /// Creates or updates a SQLite3MultipleCiphers-encrypted database at `db_path`
 /// using `PRAGMA cipher = 'sqlcipher'` and `ORIGINAL_DB_KEY` in WAL mode.
 /// Intended for integration tests across crates (`connect-core`, `app-model`).
+#[cfg(any(test, feature = "test-utils"))]
 #[doc(hidden)]
 pub fn write_encrypted_test_shared_settings(
     db_path: &Path,

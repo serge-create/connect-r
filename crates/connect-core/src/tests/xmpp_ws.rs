@@ -95,8 +95,18 @@ fn test_xmpp_handshake_with_mock_websocket() {
             );
             assert_eq!(params.get("response").map(String::as_str), Some(expected.as_str()));
 
-            // Send rspauth challenge
-            let rspauth = B64.encode(b"rspauth=00112233445566778899aabbccddeeff");
+            // Send valid RFC 2831 rspauth challenge
+            let rspauth_hex = crate::xmpp::build_digest_md5_rspauth(
+                "me-1",
+                "xmpp-pw",
+                "xmpp.test",
+                "nonce42",
+                params.get("cnonce").unwrap(),
+                "00000001",
+                "auth",
+                "xmpp/xmpp.test",
+            );
+            let rspauth = B64.encode(format!("rspauth={rspauth_hex}"));
             ws.send(WsMessage::Text(
                 format!(r#"<challenge xmlns="urn:ietf:params:xml:ns:xmpp-sasl">{rspauth}</challenge>"#)
                     .into(),
@@ -461,8 +471,23 @@ fn test_xmpp_p2p_send_echo_and_rest_fallback() {
             ws.send(WsMessage::Text(
                 format!(r#"<challenge xmlns="urn:ietf:params:xml:ns:xmpp-sasl">{ch}</challenge>"#).into(),
             )).await.unwrap();
-            let _ = ws.next().await;
-            let rsp = B64.encode(b"rspauth=00112233445566778899aabbccddeeff");
+            let sasl_resp = ws.next().await.unwrap().unwrap();
+            let resp_txt = sasl_resp.to_text().unwrap();
+            let b64_start = resp_txt.find('>').unwrap() + 1;
+            let b64_end = resp_txt.rfind('<').unwrap();
+            let decoded = String::from_utf8(B64.decode(&resp_txt[b64_start..b64_end]).unwrap()).unwrap();
+            let cnonce = crate::xmpp::parse_digest_challenge(&decoded)["cnonce"].clone();
+            let rspauth_hex = crate::xmpp::build_digest_md5_rspauth(
+                "me-1",
+                "pw",
+                "xmpp.test",
+                "n1",
+                &cnonce,
+                "00000001",
+                "auth",
+                "xmpp/xmpp.test",
+            );
+            let rsp = B64.encode(format!("rspauth={rspauth_hex}"));
             ws.send(WsMessage::Text(
                 format!(r#"<challenge xmlns="urn:ietf:params:xml:ns:xmpp-sasl">{rsp}</challenge>"#).into(),
             )).await.unwrap();
@@ -562,6 +587,8 @@ fn test_xmpp_p2p_send_echo_and_rest_fallback() {
             unread_count: 0,
             pinned_position: None,
             xmpp_domain: Some("xmpp.test".to_string()),
+            notifications_enabled: true,
+            birthday: None,
         };
         let (svc, _secrets) = super::open_test_service_with_session(&db_path, &session);
         {
@@ -664,8 +691,23 @@ fn test_xmpp_conference_and_line_direct_dispatch() {
             ws.send(WsMessage::Text(
                 format!(r#"<challenge xmlns="urn:ietf:params:xml:ns:xmpp-sasl">{ch}</challenge>"#).into(),
             )).await.unwrap();
-            let _ = ws.next().await;
-            let rsp = B64.encode(b"rspauth=00112233445566778899aabbccddeeff");
+            let sasl_resp = ws.next().await.unwrap().unwrap();
+            let resp_txt = sasl_resp.to_text().unwrap();
+            let b64_start = resp_txt.find('>').unwrap() + 1;
+            let b64_end = resp_txt.rfind('<').unwrap();
+            let decoded = String::from_utf8(B64.decode(&resp_txt[b64_start..b64_end]).unwrap()).unwrap();
+            let cnonce = crate::xmpp::parse_digest_challenge(&decoded)["cnonce"].clone();
+            let rspauth_hex = crate::xmpp::build_digest_md5_rspauth(
+                "me-1",
+                "pw",
+                "xmpp.test",
+                "n2",
+                &cnonce,
+                "00000001",
+                "auth",
+                "xmpp/xmpp.test",
+            );
+            let rsp = B64.encode(format!("rspauth={rspauth_hex}"));
             ws.send(WsMessage::Text(
                 format!(r#"<challenge xmlns="urn:ietf:params:xml:ns:xmpp-sasl">{rsp}</challenge>"#).into(),
             )).await.unwrap();
@@ -959,10 +1001,22 @@ fn test_xmpp_sasl_failure_one_shot_refresh_recovers_and_stops_on_second_failure(
                 let start = resp_frame.find('>').unwrap() + 1;
                 let end = resp_frame.rfind('<').unwrap();
                 let decoded = String::from_utf8(B64.decode(&resp_frame[start..end]).unwrap()).unwrap();
-                assert_eq!(crate::xmpp::parse_digest_challenge(&decoded)["response"], expected);
-
+                let parsed_params = crate::xmpp::parse_digest_challenge(&decoded);
+                assert_eq!(parsed_params["response"], expected);
+                let rspauth_hex = crate::xmpp::build_digest_md5_rspauth(
+                    "me-1",
+                    "new-xmpp-pw",
+                    "xmpp.test",
+                    "n-123",
+                    &parsed_params["cnonce"],
+                    "00000001",
+                    "auth",
+                    "xmpp/xmpp.test",
+                );
+                let rspauth_b64 = B64.encode(format!("rspauth={rspauth_hex}"));
                 ws.send(WsMessage::Text(
-                    r#"<success xmlns="urn:ietf:params:xml:ns:xmpp-sasl"/>"#.into(),
+                    format!(r#"<success xmlns="urn:ietf:params:xml:ns:xmpp-sasl">{rspauth_b64}</success>"#)
+                        .into(),
                 ))
                 .await
                 .unwrap();
@@ -1272,10 +1326,28 @@ fn test_xmpp_kill_token_other_device_emits_event_and_own_token_closes_session() 
             ))
             .await
             .unwrap();
-            let _ = ws.next().await;
-            ws.send(WsMessage::Text(r#"<success xmlns="urn:ietf:params:xml:ns:xmpp-sasl"/>"#.into()))
-                .await
-                .unwrap();
+            let resp_frame = ws.next().await.unwrap().unwrap().into_text().unwrap();
+            let start = resp_frame.find('>').unwrap() + 1;
+            let end = resp_frame.rfind('<').unwrap();
+            let decoded = String::from_utf8(B64.decode(&resp_frame[start..end]).unwrap()).unwrap();
+            let cnonce = crate::xmpp::parse_digest_challenge(&decoded)["cnonce"].clone();
+            let rspauth_hex = crate::xmpp::build_digest_md5_rspauth(
+                "me-1",
+                "pw",
+                "xmpp.test",
+                "n1",
+                &cnonce,
+                "00000001",
+                "auth",
+                "xmpp/xmpp.test",
+            );
+            let rspauth_b64 = B64.encode(format!("rspauth={rspauth_hex}"));
+            ws.send(WsMessage::Text(
+                format!(r#"<success xmlns="urn:ietf:params:xml:ns:xmpp-sasl">{rspauth_b64}</success>"#)
+                    .into(),
+            ))
+            .await
+            .unwrap();
             let _ = ws.next().await;
             ws.send(WsMessage::Text(
                 r#"<stream:features xmlns:stream="http://etherx.jabber.org/streams"><bind xmlns="urn:ietf:params:xml:ns:xmpp-bind"/></stream:features>"#.into(),

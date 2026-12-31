@@ -3,37 +3,52 @@ mod chats;
 mod media;
 mod messages;
 mod tickets;
-mod xmpp;
+pub(crate) mod xmpp;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 
 use crate::api::ConnectApiClient;
 use crate::diagnostics::{
-    collect_host_check_targets, probe_hosts_parallel, HostCheckResult, HostCheckTarget,
+    collect_host_check_targets, dedup_targets, probe_hosts_parallel, target_from_url,
+    HostCheckResult, HostCheckTarget,
 };
 use crate::error::ConnectError;
 use crate::import_session::{
     detect_original_connect_session, detect_original_connect_session_from_path,
     DetectedOriginalSession,
 };
-use crate::models::{ChatMessage, ChatSummary, SessionState, SupportLineSummary};
+use crate::models::{ActiveSessionResponse, ChatMessage, ChatSummary, SessionState, SupportLineSummary};
 use crate::secrets::{
     secret_account_for_db_path, KeyringSecretStore, SecretStore, SessionSecrets,
 };
 use crate::storage::LocalStore;
 use crate::xmpp::{RealtimeEvent, XmppCommand};
+use crate::DEFAULT_ROUTER_URL;
 
 pub use messages::{
     extract_legacy_forward_body, format_legacy_forward_text, strip_legacy_forward_comment,
     target_xmpp_jid,
 };
 pub use tickets::expected_ticket_file_path;
+
+/// Default period (days) for `GET v2/list/lines/?period=<days>` ("keep user in clients").
+pub const DEFAULT_CLIENTS_PERIOD_DAYS: u32 = 60;
+
+/// Normalizes a requested clients-list retention period to the supported
+/// 1C-Connect server values (`7`, `30`, `60`, `90`), defaulting to `60`.
+pub fn normalize_clients_period_days(days: u32) -> u32 {
+    match days {
+        7 | 30 | 60 | 90 => days,
+        _ => DEFAULT_CLIENTS_PERIOD_DAYS,
+    }
+}
 
 /// Defensive client-side upload size ceiling (100 MiB) to prevent reading
 /// multi-gigabyte files into RAM before the server can return HTTP 413.
@@ -75,6 +90,7 @@ pub struct ConnectService {
     realtime: Arc<Mutex<RealtimeState>>,
     original_settings_override: Arc<Mutex<Option<OriginalSettingsOverride>>>,
     session_endpoints: Arc<Mutex<Vec<HostCheckTarget>>>,
+    clients_period_days: Arc<AtomicU32>,
 }
 
 
@@ -105,7 +121,22 @@ impl ConnectService {
             realtime: Arc::new(Mutex::new(RealtimeState::default())),
             original_settings_override: Arc::new(Mutex::new(None)),
             session_endpoints: Arc::new(Mutex::new(Vec::new())),
+            clients_period_days: Arc::new(AtomicU32::new(DEFAULT_CLIENTS_PERIOD_DAYS)),
         })
+    }
+
+    /// Returns the configured period (in days) passed to `GET v2/list/lines/?period=<days>`.
+    pub fn clients_period_days(&self) -> u32 {
+        self.clients_period_days.load(Ordering::Relaxed)
+    }
+
+    /// Updates the clients retention period (`7`, `30`, `60`, `90`; invalid values
+    /// fall back to `60`) and returns the effective normalized value.
+    pub fn set_clients_period_days(&self, days: u32) -> u32 {
+        let normalized = normalize_clients_period_days(days);
+        self.clients_period_days
+            .store(normalized, Ordering::Relaxed);
+        normalized
     }
 
     pub(super) fn set_session_endpoints(&self, endpoints: Vec<HostCheckTarget>) {
@@ -115,17 +146,66 @@ impl ConnectService {
     }
 
     /// Collects deduplicated diagnostic targets for the current session (or pre-login defaults).
+    /// When authenticated and in-memory `session_endpoints` is empty (e.g. after app restart),
+    /// restores persisted endpoints from SQLite.
     pub fn collect_diagnostic_targets(
         &self,
         fallback_router_url: Option<&str>,
     ) -> Vec<HostCheckTarget> {
         let session = self.load_saved_session().ok().flatten();
-        let extra = self
+        let mut extra = self
             .session_endpoints
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default();
+        if session.is_some() && extra.is_empty() {
+            if let Ok(store) = self.lock_store() {
+                if let Ok(persisted) = store.load_session_endpoints() {
+                    if !persisted.is_empty() {
+                        extra = persisted.clone();
+                        self.set_session_endpoints(persisted);
+                    }
+                }
+            }
+        }
         collect_host_check_targets(session.as_ref(), &extra, fallback_router_url)
+    }
+
+    /// Collects diagnostic targets, optionally resolving route hosts (`rest`, `rda`)
+    /// via `POST v1/connect/` when unauthenticated and a non-empty `login` is provided.
+    /// Falls back cleanly to static hosts on error or empty login.
+    pub async fn collect_diagnostic_targets_with_login(
+        &self,
+        fallback_router_url: Option<&str>,
+        login: Option<&str>,
+    ) -> Vec<HostCheckTarget> {
+        let session = self.load_saved_session().ok().flatten();
+        if session.is_some() {
+            return self.collect_diagnostic_targets(fallback_router_url);
+        }
+        let mut targets = self.collect_diagnostic_targets(fallback_router_url);
+        let Some(trimmed_login) = login.map(str::trim).filter(|s| !s.is_empty()) else {
+            return targets;
+        };
+        let router = fallback_router_url
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_ROUTER_URL);
+        if let Ok(Ok(route)) = tokio::time::timeout(
+            Duration::from_secs(6),
+            self.api.resolve_route(router, trimmed_login),
+        )
+        .await
+        {
+            if let Some(t) = target_from_url("REST API", &route.rest) {
+                targets.push(t);
+            }
+            if let Some(t) = target_from_url("Удалённый доступ (RDA)", &route.rda) {
+                targets.push(t);
+            }
+            targets = dedup_targets(targets);
+        }
+        targets
     }
 
     /// Probes all collected diagnostic endpoints in parallel.
@@ -135,6 +215,24 @@ impl ConnectService {
     ) -> Vec<HostCheckResult> {
         let targets = self.collect_diagnostic_targets(fallback_router_url);
         probe_hosts_parallel(targets).await
+    }
+
+    /// Probes diagnostic endpoints, optionally resolving route hosts for a pre-login `login`.
+    pub async fn run_host_diagnostics_with_login(
+        &self,
+        fallback_router_url: Option<&str>,
+        login: Option<&str>,
+    ) -> Vec<HostCheckResult> {
+        let targets = self
+            .collect_diagnostic_targets_with_login(fallback_router_url, login)
+            .await;
+        probe_hosts_parallel(targets).await
+    }
+
+    /// Loads cached active sessions from SQLite for offline fallback display
+    /// (live session tokens are always redacted when persisted).
+    pub fn load_cached_active_sessions(&self) -> Result<Vec<ActiveSessionResponse>, ConnectError> {
+        self.lock_store()?.load_cached_active_sessions()
     }
 
     /// Returns the derived secret-store account identifier for this DB path.

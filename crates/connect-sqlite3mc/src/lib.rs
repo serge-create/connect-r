@@ -27,7 +27,7 @@ extern "C" {
 
     pub fn connect_mc_free_shared_settings(out: *mut ConnectMcSharedSettings);
 
-    #[cfg(any(test, feature = "test-utils"))]
+    #[cfg(feature = "test-utils")]
     pub fn connect_mc_count_tables(
         db_path_utf8: *const c_char,
         key_utf8: *const c_char,
@@ -36,6 +36,7 @@ extern "C" {
         err_buf_len: usize,
     ) -> c_int;
 
+    #[cfg(feature = "test-utils")]
     #[doc(hidden)]
     pub fn connect_mc_exec_encrypted(
         db_path_utf8: *const c_char,

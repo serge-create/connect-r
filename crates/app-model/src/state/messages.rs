@@ -170,6 +170,7 @@ fn is_windows_reserved_stem(stem: &str) -> bool {
 
 pub fn sanitize_file_name(name: &str) -> String {
     const MAX_NAME_CHARS: usize = 100;
+    const MAX_PRESERVED_EXT_CHARS: usize = 16;
     let cleaned: String = name
         .chars()
         .filter(|c| !is_bidi_control(*c))
@@ -192,17 +193,29 @@ pub fn sanitize_file_name(name: &str) -> String {
     }
 
     if trimmed.chars().count() > MAX_NAME_CHARS {
-        if let Some(dot_idx) = trimmed.rfind('.') {
-            let ext = &trimmed[dot_idx..];
-            let ext_chars = ext.chars().count();
-            if ext_chars > 1 && ext_chars <= 16 {
-                let keep = MAX_NAME_CHARS.saturating_sub(ext_chars).max(1);
-                let prefix: String = trimmed[..dot_idx].chars().take(keep).collect();
+        if let Some((stem_part, ext_part)) = trimmed.rsplit_once('.') {
+            let ext_clean = ext_part.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+            if !stem_part.is_empty() && !ext_clean.is_empty() {
+                let preserved_ext: String = if ext_clean.chars().count() <= MAX_PRESERVED_EXT_CHARS
+                {
+                    ext_clean.to_string()
+                } else {
+                    // Truncate overlong extensions instead of dropping them so inner
+                    // extensions (e.g. `.exe` / `.html`) can never become the final extension.
+                    ext_clean
+                        .chars()
+                        .map(|c| if c.is_whitespace() { '_' } else { c })
+                        .take(MAX_PRESERVED_EXT_CHARS)
+                        .collect()
+                };
+                let ext_with_dot_chars = preserved_ext.chars().count() + 1;
+                let keep = MAX_NAME_CHARS.saturating_sub(ext_with_dot_chars).max(1);
+                let prefix: String = stem_part.chars().take(keep).collect();
                 let prefix = prefix.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
                 let mut candidate = if prefix.is_empty() {
-                    format!("file{ext}")
+                    format!("file.{preserved_ext}")
                 } else {
-                    format!("{prefix}{ext}")
+                    format!("{prefix}.{preserved_ext}")
                 };
                 if is_windows_reserved_stem(candidate.split('.').next().unwrap_or("")) {
                     candidate.insert(0, '_');
@@ -282,17 +295,58 @@ pub fn expected_download_path(media_dir: &std::path::Path, msg: &ChatMessage) ->
     expected_download_path_in(&media_dir.join("downloads"), msg)
 }
 
-pub fn expected_audio_path(media_dir: &std::path::Path, msg: &ChatMessage) -> std::path::PathBuf {
-    let raw_name = msg
+pub const ALLOWED_AUDIO_EXTENSIONS: &[&str] = &[
+    "ogg", "opus", "mp3", "wav", "m4a", "aac", "oga", "flac",
+];
+
+/// Returns `true` strictly when `path` ends with an extension from the audio
+/// playback allowlist (`ogg/opus/mp3/wav/m4a/aac/oga/flac`), stripping BiDi/control
+/// characters and trailing dots/spaces first.
+pub fn has_allowed_audio_extension(path: &std::path::Path) -> bool {
+    let Some(raw_name) = path.file_name().and_then(|n| n.to_str()) else {
+        return false;
+    };
+    let stripped: String = raw_name
+        .chars()
+        .filter(|&c| !is_bidi_control(c) && !c.is_control())
+        .collect();
+    let normalized = stripped.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
+    let Some((_, ext)) = normalized.rsplit_once('.') else {
+        return false;
+    };
+    let ext_lower = ext.to_ascii_lowercase();
+    ALLOWED_AUDIO_EXTENSIONS.contains(&ext_lower.as_str())
+}
+
+/// Returns `true` only when `msg` is genuinely a safe audio attachment whose
+/// filename (if present) has an extension in `ALLOWED_AUDIO_EXTENSIONS`.
+pub fn is_safe_audio_message(msg: &ChatMessage) -> bool {
+    if !msg.is_audio_attachment() {
+        return false;
+    }
+    match msg
         .file_name
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("{}.ogg", msg.id));
-    let fname = sanitize_file_name(&raw_name);
+    {
+        Some(name) => has_allowed_audio_extension(std::path::Path::new(name)),
+        None => msg.audio_duration.is_some(),
+    }
+}
+
+pub fn expected_audio_path(media_dir: &std::path::Path, msg: &ChatMessage) -> std::path::PathBuf {
     let chat_dir = sanitize_path_component(&msg.chat_key);
     let msg_dir = sanitize_path_component(&msg.id);
+    let fallback_name = format!("{}.ogg", sanitize_path_component(&msg.id));
+    let fname = msg
+        .file_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(sanitize_file_name)
+        .filter(|safe| has_allowed_audio_extension(std::path::Path::new(safe)))
+        .unwrap_or(fallback_name);
     media_dir
         .join("audio")
         .join(chat_dir)
@@ -354,7 +408,7 @@ pub fn build_message_feed(
             && is_system_message(msg.msg_type, &msg.text);
         let reactions = aggregate_reactions(&msg.reactions, own_agent_id);
         let is_image = msg.is_image_attachment();
-        let is_audio = !is_image && msg.is_audio_attachment();
+        let is_audio = !is_image && is_safe_audio_message(msg);
         let file_name = msg.file_name.clone().unwrap_or_else(|| {
             if msg.has_attachment() {
                 "Вложение".to_string()
@@ -504,4 +558,49 @@ pub fn format_selected_messages_as_text(items: &[&MessageItem]) -> String {
         }
     }
     blocks.join("\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_r2_io01_sanitize_file_name_overlong_ext_and_post_truncation_reserved() {
+        let exe_hidden = format!("{}.exe.{}", "a".repeat(116), "x".repeat(17));
+        let s_exe = sanitize_file_name(&exe_hidden);
+        assert!(
+            !s_exe.to_ascii_lowercase().ends_with(".exe"),
+            "overlong extension must never expose .exe: got {s_exe}"
+        );
+        assert!(s_exe.ends_with(&format!(".{}", "x".repeat(16))), "got {s_exe}");
+        assert!(s_exe.chars().count() <= 100, "len {} > 100", s_exe.chars().count());
+
+        let html_hidden = format!("{}.html.{}", "a".repeat(95), "x".repeat(17));
+        let s_html = sanitize_file_name(&html_hidden);
+        assert!(
+            !s_html.to_ascii_lowercase().ends_with(".html"),
+            "overlong extension must never expose .html: got {s_html}"
+        );
+        assert!(s_html.ends_with(&format!(".{}", "x".repeat(16))), "got {s_html}");
+        assert!(s_html.chars().count() <= 100, "len {} > 100", s_html.chars().count());
+
+        let ws_ext = format!("{}.exe{}z", "a".repeat(95), " ".repeat(17));
+        let s_ws = sanitize_file_name(&ws_ext);
+        assert!(
+            !s_ws.to_ascii_lowercase().ends_with(".exe"),
+            "space-padded overlong extension must not collapse to .exe: got {s_ws}"
+        );
+        assert!(s_ws.chars().count() <= 100, "len {} > 100", s_ws.chars().count());
+
+        let con_padded = format!("CON{}x.pdf", " ".repeat(117));
+        let s_con = sanitize_file_name(&con_padded);
+        assert_ne!(s_con.to_ascii_uppercase(), "CON.PDF");
+        assert!(s_con.starts_with("_CON"), "got {s_con}");
+        assert!(s_con.ends_with(".pdf"), "got {s_con}");
+
+        let nul_padded = format!("NUL{}x", " ".repeat(120));
+        let s_nul = sanitize_file_name(&nul_padded);
+        assert_ne!(s_nul.to_ascii_uppercase(), "NUL");
+        assert_eq!(s_nul, "_NUL");
+    }
 }

@@ -16,12 +16,19 @@ fn test_fs_base_url_from_auth_session_servers() {
         Some("https://fs.example.com/storage/")
     );
 
-    let http_json = r#"{"fs":[{"host":"fs.local:8080","url":"/files","protocol":"http","secure":false}]}"#;
-    let servers: ServersResponse = serde_json::from_str(http_json).unwrap();
+    let http_loopback_json =
+        r#"{"fs":[{"host":"127.0.0.1:8080","url":"/files","protocol":"http","secure":false}]}"#;
+    let servers: ServersResponse = serde_json::from_str(http_loopback_json).unwrap();
     assert_eq!(
         fs_base_url(&servers).as_deref(),
-        Some("http://fs.local:8080/files/")
+        Some("http://127.0.0.1:8080/files/")
     );
+
+    // Non-loopback host with secure=false must be rejected (AUTH-03).
+    let http_remote_json =
+        r#"{"fs":[{"host":"fs.local:8080","url":"/files","protocol":"http","secure":false}]}"#;
+    let servers: ServersResponse = serde_json::from_str(http_remote_json).unwrap();
+    assert_eq!(fs_base_url(&servers), None);
 
     let servers: ServersResponse = serde_json::from_str(r#"{"fs":[]}"#).unwrap();
     assert_eq!(fs_base_url(&servers), None);
@@ -341,6 +348,8 @@ fn test_send_file_check_hit_refreshes_expired_token_and_skips_upload() {
             unread_count: 0,
             pinned_position: None,
             xmpp_domain: None,
+            notifications_enabled: true,
+            birthday: None,
         };
         let file_path = dir.path().join("note.txt");
         tokio::fs::write(&file_path, b"12345").await.unwrap();
@@ -453,6 +462,8 @@ fn test_download_attachment_by_file_id_and_direct_url_updates_cache() {
                 unread_count: 0,
                 pinned_position: None,
                 xmpp_domain: None,
+                notifications_enabled: true,
+                birthday: None,
             };
             store.upsert_chats(&[chat]).unwrap();
             store
@@ -700,10 +711,24 @@ fn test_download_by_url_omits_bearer_for_foreign_origin() {
         });
 
         let api = ConnectApiClient::new().unwrap();
-        let bytes = api
+        // Public fs_url/rest_url must reject loopback http:// downloads (AUTH-06).
+        let err = api
             .download_by_url(
                 "https://fs.1c-connect.com/",
                 "https://api.1c-connect.com/",
+                "secret-bearer-token",
+                &foreign_url,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ConnectError::InvalidServerUrl(_)), "got {err:?}");
+
+        // Loopback fs_url/rest_url on a different port (foreign origin) is allowed
+        // in local/demo mode, and MUST still omit the Authorization header.
+        let bytes = api
+            .download_by_url(
+                "http://127.0.0.1:9/",
+                "http://127.0.0.1:10/",
                 "secret-bearer-token",
                 &foreign_url,
             )
@@ -799,6 +824,8 @@ fn test_upload_and_download_progress_callbacks() {
                     unread_count: 0,
                     pinned_position: None,
                     xmpp_domain: None,
+                    notifications_enabled: true,
+                    birthday: None,
                 }])
                 .unwrap();
         }
@@ -963,4 +990,87 @@ fn test_streaming_download_to_file_atomic_overwrite_and_cleanup_on_limit_or_erro
 
         server.abort();
     });
+}
+
+#[test]
+fn test_r2_io01_expected_ticket_file_path_overlong_ext_and_post_truncation_reserved() {
+    let base = std::path::Path::new("dl");
+
+    // 1. Overlong extension (>16 chars) after an inner `.exe` must NOT drop the final extension
+    //    and expose `.exe` at the end.
+    let exe_hidden = TicketFile {
+        id: "f-r2-1".to_string(),
+        ticket_id: "tk-r2".to_string(),
+        name: format!("{}.exe.{}", "a".repeat(116), "x".repeat(17)),
+        ..Default::default()
+    };
+    let p_exe = expected_ticket_file_path(base, &exe_hidden);
+    let n_exe = p_exe.file_name().unwrap().to_str().unwrap();
+    assert!(
+        !n_exe.to_ascii_lowercase().ends_with(".exe"),
+        "overlong extension truncation must never expose .exe: got {n_exe}"
+    );
+    assert!(n_exe.ends_with(&format!(".{}", "x".repeat(16))), "got {n_exe}");
+    assert!(n_exe.chars().count() <= 120, "length {} > 120", n_exe.chars().count());
+
+    // 2. Overlong extension (>16 chars) after an inner `.html`
+    let html_hidden = TicketFile {
+        id: "f-r2-2".to_string(),
+        ticket_id: "tk-r2".to_string(),
+        name: format!("{}.html.{}", "a".repeat(95), "x".repeat(17)),
+        ..Default::default()
+    };
+    let p_html = expected_ticket_file_path(base, &html_hidden);
+    let n_html = p_html.file_name().unwrap().to_str().unwrap();
+    assert!(
+        !n_html.to_ascii_lowercase().ends_with(".html"),
+        "overlong extension truncation must never expose .html: got {n_html}"
+    );
+    assert!(n_html.chars().count() <= 120, "length {} > 120", n_html.chars().count());
+
+    // 3. Overlong extension padded with spaces must not trim down into `.exe`
+    let ws_ext = TicketFile {
+        id: "f-r2-3".to_string(),
+        ticket_id: "tk-r2".to_string(),
+        name: format!("{}.exe{}z", "a".repeat(116), " ".repeat(17)),
+        ..Default::default()
+    };
+    let p_ws = expected_ticket_file_path(base, &ws_ext);
+    let n_ws = p_ws.file_name().unwrap().to_str().unwrap();
+    assert!(
+        !n_ws.to_ascii_lowercase().ends_with(".exe"),
+        "space-padded overlong extension must not collapse to .exe: got {n_ws}"
+    );
+
+    // 4. Reserved DOS device name emerging ONLY after truncation + trim_end_matches
+    let con_padded = TicketFile {
+        id: "f-r2-4".to_string(),
+        ticket_id: "tk-r2".to_string(),
+        name: format!("CON{}x.pdf", " ".repeat(117)),
+        ..Default::default()
+    };
+    let p_con = expected_ticket_file_path(base, &con_padded);
+    let n_con = p_con.file_name().unwrap().to_str().unwrap();
+    assert_ne!(
+        n_con.to_ascii_uppercase(),
+        "CON.PDF",
+        "must not truncate into reserved device CON.pdf: got {n_con}"
+    );
+    assert!(n_con.starts_with("_CON"), "got {n_con}");
+    assert!(n_con.ends_with(".pdf"), "got {n_con}");
+
+    let nul_padded = TicketFile {
+        id: "f-r2-5".to_string(),
+        ticket_id: "tk-r2".to_string(),
+        name: format!("NUL{}x", " ".repeat(120)),
+        ..Default::default()
+    };
+    let p_nul = expected_ticket_file_path(base, &nul_padded);
+    let n_nul = p_nul.file_name().unwrap().to_str().unwrap();
+    assert_ne!(
+        n_nul.to_ascii_uppercase(),
+        "NUL",
+        "must not truncate into reserved device NUL: got {n_nul}"
+    );
+    assert_eq!(n_nul, "_NUL");
 }

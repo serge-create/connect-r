@@ -22,6 +22,12 @@
 #ifndef SQLITE_OMIT_LOAD_EXTENSION
 #define SQLITE_OMIT_LOAD_EXTENSION 1
 #endif
+#ifndef SQLITE_TRUSTED_SCHEMA
+#define SQLITE_TRUSTED_SCHEMA 0
+#endif
+#ifndef SQLITE_DQS
+#define SQLITE_DQS 0
+#endif
 
 #include "sqlite3mc_amalgamation.c"
 
@@ -70,6 +76,21 @@ static int open_and_key(
     if (rc != SQLITE_OK) {
         set_err(err_buf, err_buf_len, db ? sqlite3_errmsg(db) : "sqlite3_open_v2 failed");
         if (db) sqlite3_close(db);
+        return rc != SQLITE_OK ? rc : SQLITE_ERROR;
+    }
+
+    int defensive_val = 0;
+    rc = sqlite3_db_config(db, SQLITE_DBCONFIG_DEFENSIVE, 1, &defensive_val);
+    if (rc != SQLITE_OK || defensive_val != 1) {
+        set_err(err_buf, err_buf_len, "failed to enable SQLITE_DBCONFIG_DEFENSIVE");
+        sqlite3_close(db);
+        return rc != SQLITE_OK ? rc : SQLITE_ERROR;
+    }
+    int trusted_val = 1;
+    rc = sqlite3_db_config(db, SQLITE_DBCONFIG_TRUSTED_SCHEMA, 0, &trusted_val);
+    if (rc != SQLITE_OK || trusted_val != 0) {
+        set_err(err_buf, err_buf_len, "failed to disable SQLITE_DBCONFIG_TRUSTED_SCHEMA");
+        sqlite3_close(db);
         return rc != SQLITE_OK ? rc : SQLITE_ERROR;
     }
 
@@ -141,7 +162,7 @@ int connect_mc_read_shared_settings(
         return rc;
     }
 
-    /* Verify decryption succeeded before reading application tables. */
+    /* Verify decryption succeeded (and complete WAL recovery on the snapshot) before reading. */
     sqlite3_stmt *stmt = NULL;
     rc = sqlite3_prepare_v2(db, "SELECT count(*) FROM sqlite_master;", -1, &stmt, NULL);
     if (rc != SQLITE_OK) {
@@ -154,6 +175,16 @@ int connect_mc_read_shared_settings(
     stmt = NULL;
     if (rc != SQLITE_ROW && rc != SQLITE_DONE) {
         set_err(err_buf, err_buf_len, sqlite3_errmsg(db));
+        sqlite3_close(db);
+        return rc;
+    }
+
+    /* Enforce read-only mode before querying untrusted external tables. */
+    char *qonly_err = NULL;
+    rc = sqlite3_exec(db, "PRAGMA query_only = ON;", NULL, NULL, &qonly_err);
+    if (rc != SQLITE_OK) {
+        set_err(err_buf, err_buf_len, qonly_err ? qonly_err : sqlite3_errmsg(db));
+        if (qonly_err) sqlite3_free(qonly_err);
         sqlite3_close(db);
         return rc;
     }
@@ -201,6 +232,7 @@ int connect_mc_read_shared_settings(
     return SQLITE_OK;
 }
 
+#ifdef CONNECT_SQLITE3MC_TEST_UTILS
 int connect_mc_count_tables(
     const char *db_path_utf8,
     const char *key_utf8,
@@ -298,3 +330,4 @@ int connect_mc_exec_encrypted(
     sqlite3_close(db);
     return SQLITE_OK;
 }
+#endif /* CONNECT_SQLITE3MC_TEST_UTILS */

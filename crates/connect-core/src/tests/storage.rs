@@ -45,6 +45,8 @@ fn test_sqlite_persistence_survives_reopen() {
             unread_count: 1,
             pinned_position: None,
             xmpp_domain: None,
+            notifications_enabled: true,
+            birthday: None,
         };
         store.upsert_chats(&[chat]).unwrap();
 
@@ -533,7 +535,7 @@ fn test_sqlite_schema_user_version_busy_timeout_and_messages_id_index() {
     let user_version: i32 = conn
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(user_version, 7);
+    assert_eq!(user_version, 8);
 
     let idx_count: i64 = conn
         .query_row(
@@ -845,4 +847,189 @@ fn test_agent_response_explicit_json_nulls_and_refresh_clears_removed_fields_and
 
         server.abort();
     });
+}
+
+#[cfg(windows)]
+#[test]
+fn test_r2_ffi03_local_store_protects_db_files_without_overwriting_external_parent_dacl() {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HANDLE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{GetNamedSecurityInfoW, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{
+        AclSizeInformation, EqualSid, GetAce, GetAclInformation, GetSecurityDescriptorControl,
+        GetTokenInformation, TokenUser, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION,
+        CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE, PSECURITY_DESCRIPTOR,
+        SE_DACL_PROTECTED, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    fn inspect_dacl(path: &std::path::Path) -> (u16, u32, Option<(u8, bool)>) {
+        let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+        wide.push(0);
+        let mut dacl: *mut ACL = std::ptr::null_mut();
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        let rc = unsafe {
+            GetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut dacl,
+                std::ptr::null_mut(),
+                &mut sd,
+            )
+        };
+        assert_eq!(rc, ERROR_SUCCESS, "GetNamedSecurityInfoW failed for {}", path.display());
+        let mut control: u16 = 0;
+        let mut rev: u32 = 0;
+        assert_ne!(unsafe { GetSecurityDescriptorControl(sd, &mut control, &mut rev) }, 0);
+        let mut acl_info = ACL_SIZE_INFORMATION {
+            AceCount: 0,
+            AclBytesInUse: 0,
+            AclBytesFree: 0,
+        };
+        let mut first_ace = None;
+        if !dacl.is_null() {
+            assert_ne!(
+                unsafe {
+                    GetAclInformation(
+                        dacl,
+                        (&mut acl_info as *mut ACL_SIZE_INFORMATION).cast(),
+                        std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32,
+                        AclSizeInformation,
+                    )
+                },
+                0
+            );
+            if acl_info.AceCount > 0 {
+                // Compare first ACE SID against current user SID
+                let mut token: HANDLE = std::ptr::null_mut();
+                assert_ne!(
+                    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) },
+                    0
+                );
+                let mut needed = 0u32;
+                unsafe {
+                    let _ = GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut needed);
+                }
+                let mut tok_buf = crate::alloc_token_user_buf(needed as usize);
+                let tok_bytes = std::mem::size_of_val(tok_buf.as_slice()) as u32;
+                assert_ne!(
+                    unsafe {
+                        GetTokenInformation(
+                            token,
+                            TokenUser,
+                            tok_buf.as_mut_ptr().cast(),
+                            tok_bytes,
+                            &mut needed,
+                        )
+                    },
+                    0
+                );
+                let cur_sid = unsafe { (*(tok_buf.as_ptr().cast::<TOKEN_USER>())).User.Sid };
+                let mut found_owner = false;
+                let mut first_flags = 0u8;
+                for idx in 0..acl_info.AceCount {
+                    let mut ace_ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+                    assert_ne!(unsafe { GetAce(dacl, idx, &mut ace_ptr) }, 0);
+                    let ace = unsafe { &*(ace_ptr as *const ACCESS_ALLOWED_ACE) };
+                    if idx == 0 {
+                        first_flags = ace.Header.AceFlags;
+                    }
+                    let ace_sid = (&ace.SidStart as *const u32).cast::<core::ffi::c_void>();
+                    if unsafe { EqualSid(ace_sid as *mut _, cur_sid) } != 0 {
+                        found_owner = true;
+                        first_flags = ace.Header.AceFlags;
+                    }
+                }
+                first_ace = Some((first_flags, found_owner));
+                unsafe {
+                    let _ = CloseHandle(token);
+                }
+            }
+        }
+        unsafe {
+            LocalFree(sd);
+        }
+        (control, acl_info.AceCount, first_ace)
+    }
+
+    // 1. Pre-existing external parent directory: its DACL must NOT be overwritten, while the DB
+    //    file and any materialized -wal/-shm sidecars MUST be protected with 1 owner-only ACE and
+    //    file inheritance flags == 0.
+    let external_parent = tempfile::tempdir().unwrap();
+    let (parent_ctrl_before, parent_aces_before, _) = inspect_dacl(external_parent.path());
+    assert_eq!(
+        parent_ctrl_before & SE_DACL_PROTECTED,
+        0,
+        "pre-existing external tempdir should start with inherited DACL"
+    );
+
+    let db_path = external_parent.path().join("external_custom.db");
+    let store = LocalStore::open(&db_path).expect("LocalStore::open in external dir");
+
+    // Verify DB file + existing sidecars are protected while connection is open.
+    let (db_ctrl, db_aces, db_ace0) = inspect_dacl(&db_path);
+    assert_ne!(db_ctrl & SE_DACL_PROTECTED, 0, "DB file must have SE_DACL_PROTECTED");
+    assert!(
+        (2..=3).contains(&db_aces),
+        "DB file must have 2..=3 protected ACEs (owner + SYSTEM + Administrators), got {db_aces}"
+    );
+    let (db_flags, db_owner_ok) = db_ace0.expect("DB owner ACE");
+    assert!(db_owner_ok, "DB protected DACL must include current user");
+    assert_eq!(db_flags, 0, "DB file ACE must NOT have directory inherit flags");
+
+    for suffix in ["-wal", "-shm"] {
+        let sidecar = external_parent
+            .path()
+            .join(format!("external_custom.db{suffix}"));
+        if sidecar.exists() {
+            let (sc_ctrl, sc_aces, sc_ace0) = inspect_dacl(&sidecar);
+            assert_ne!(
+                sc_ctrl & SE_DACL_PROTECTED,
+                0,
+                "sidecar {suffix} must have SE_DACL_PROTECTED"
+            );
+            assert!(
+                (2..=3).contains(&sc_aces),
+                "sidecar {suffix} must have 2..=3 protected ACEs (owner + SYSTEM + Administrators), got {sc_aces}"
+            );
+            let (sc_flags, sc_owner_ok) = sc_ace0.expect("sidecar owner ACE");
+            assert!(sc_owner_ok, "sidecar {suffix} protected DACL must include current user");
+            assert_eq!(sc_flags, 0, "sidecar {suffix} ACE must have inherit flags == 0");
+        }
+    }
+
+    // Pre-existing external parent directory DACL must remain untouched.
+    let (parent_ctrl_after, parent_aces_after, _) = inspect_dacl(external_parent.path());
+    assert_eq!(
+        parent_ctrl_after & SE_DACL_PROTECTED,
+        parent_ctrl_before & SE_DACL_PROTECTED,
+        "pre-existing external parent DACL must NOT be overwritten"
+    );
+    assert_eq!(
+        parent_aces_after, parent_aces_before,
+        "pre-existing external parent ACE count must NOT change"
+    );
+    drop(store);
+
+    // 2. Newly created parent directory: MUST receive protected DACL (owner + SYSTEM + Admins)
+    //    with OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE.
+    let new_parent = external_parent.path().join("newly_created_data_dir");
+    let nested_db = new_parent.join("connect.db");
+    let _nested_store = LocalStore::open(&nested_db).expect("LocalStore::open creating new parent");
+    let (np_ctrl, np_aces, np_ace0) = inspect_dacl(&new_parent);
+    assert_ne!(np_ctrl & SE_DACL_PROTECTED, 0, "newly created parent must be protected");
+    assert!(
+        (2..=3).contains(&np_aces),
+        "newly created parent must have 2..=3 protected ACEs, got {np_aces}"
+    );
+    let (np_flags, np_owner_ok) = np_ace0.expect("new parent owner ACE");
+    assert!(np_owner_ok);
+    assert_eq!(
+        np_flags,
+        (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) as u8,
+        "directory ACE must carry OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE"
+    );
 }

@@ -31,6 +31,15 @@ pub(crate) type UiStatePair = (
 
 thread_local! {
     pub(crate) static UI_STATE: RefCell<Option<UiStatePair>> = const { RefCell::new(None) };
+    static TRAY_SLOT: RefCell<Option<platform::TrayHandle>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn sync_tray_notifications_label(popup: bool, sound: bool) {
+    TRAY_SLOT.with(|slot| {
+        if let Some(ref tray) = *slot.borrow() {
+            tray.update_notifications_label(popup, sound);
+        }
+    });
 }
 
 fn hide_window_to_tray(w: &MainWindow) {
@@ -62,6 +71,7 @@ fn restore_and_focus_window(w: &MainWindow) {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    cli_backend::harden_dll_search_path();
     let args = parse_args();
     let mut config = AppConfig::default();
     if args.demo {
@@ -193,6 +203,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let resolved_downloads_dir =
         platform::resolve_downloads_dir(ui_settings.downloads_custom_mode, &ui_settings.downloads_dir);
     let initial_auto_dl = ui_settings.to_auto_download_settings(resolved_downloads_dir.clone());
+    let initial_clients_period_days = ui_settings.clients_period_days;
     let start_hidden = args.scene.is_none()
         && args.bench_scenario.is_none()
         && settings::should_start_minimized_to_tray(&ui_settings, args.with_os_started);
@@ -209,11 +220,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ui.set_auto_away_idx(settings::auto_away_minutes_to_index(
         ui_settings.auto_away_minutes,
     ));
+    ui.set_away_on_screen_lock(ui_settings.away_on_screen_lock);
     ui.set_logging_enabled(ui_settings.logging_enabled);
     ui.set_logs_dir_display(SharedString::from(
         platform::logs_dir_for_data_dir(&data_dir)
             .to_string_lossy()
             .to_string(),
+    ));
+    ui.set_clients_period_idx(settings::clients_period_to_index(
+        ui_settings.clients_period_days,
+    ));
+    ui.set_birthday_notify_idx(settings::birthday_notify_to_index(
+        ui_settings.birthday_notify_days,
     ));
     ui.set_downloads_custom_mode(ui_settings.downloads_custom_mode);
     ui.set_downloads_dir_display(SharedString::from(
@@ -251,6 +269,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let models = Rc::new(RefCell::new(bridge::UiModels {
         demo_mode: args.demo,
+        birthday_notify_days: ui_settings.birthday_notify_days,
         ..Default::default()
     }));
     {
@@ -312,6 +331,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let controller = Arc::new(AppController::start(config, sink)?);
     *ctrl_slot.borrow_mut() = Some(controller.clone());
     controller.send(AppCommand::UpdateAutoDownloadSettings(initial_auto_dl));
+    controller.send(AppCommand::SetClientsPeriodDays(initial_clients_period_days));
 
     // Toast notification click activation -> restore window & open target chat
     {
@@ -358,18 +378,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     // Defer system tray initialization slightly so Shell_NotifyIconW does not delay first window paint
-    thread_local! {
-        static TRAY_SLOT: RefCell<Option<platform::TrayHandle>> = const { RefCell::new(None) };
-    }
     {
         let ui_weak_tray = ui.as_weak();
         let ctrl_tray = controller.clone();
+        let s_rc_tray = ui_settings_rc.clone();
         Timer::single_shot(Duration::from_millis(150), move || {
             if let Some(w) = ui_weak_tray.upgrade() {
                 let dark = w.global::<Theme>().get_dark_mode();
                 platform::update_smoothed_chat_bg(&w, dark, w.window().scale_factor());
             }
-            let tray = platform::init_tray(move |action| {
+            let (cur_popup, cur_sound) = {
+                let s = s_rc_tray.borrow();
+                (s.popup_notifications, s.sound_enabled)
+            };
+            let tray = platform::init_tray(cur_popup, cur_sound, move |action| {
                 let weak = ui_weak_tray.clone();
                 let ctrl = ctrl_tray.clone();
                 let _ = slint::invoke_from_event_loop(move || match action {
@@ -378,6 +400,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                             restore_and_focus_window(&w);
                         }
                         ctrl.send(AppCommand::SetWindowFocused(true));
+                    }
+                    platform::TrayAction::ToggleNotifications => {
+                        let enable = if let Some(w) = weak.upgrade() {
+                            !w.get_popup_notifications() && !w.get_sound_enabled()
+                        } else {
+                            true
+                        };
+                        platform::set_popup_notifications_enabled(enable);
+                        platform::set_sound_enabled(enable);
+                        if let Some(w) = weak.upgrade() {
+                            w.set_popup_notifications(enable);
+                            w.set_sound_enabled(enable);
+                        }
+                        callbacks::settings::apply_tray_notifications_toggle(enable);
+                        sync_tray_notifications_label(enable, enable);
                     }
                     platform::TrayAction::Quit => {
                         ctrl.shutdown();
@@ -536,16 +573,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     last_auto_away.set(false);
                     return;
                 }
-                let mins = s_rc.borrow().auto_away_minutes;
-                if mins <= 0 {
+                let (mins, on_lock) = {
+                    let s = s_rc.borrow();
+                    (s.auto_away_minutes, s.away_on_screen_lock)
+                };
+                if mins <= 0 && !on_lock {
                     if last_auto_away.replace(false) {
                         ctrl.send(AppCommand::SetAutoAway { away: false });
                     }
                     return;
                 }
-                let idle_secs = platform::system_idle_seconds();
-                let locked = platform::is_workstation_locked_or_screensaver();
-                let should_away = platform::should_be_auto_away(mins, idle_secs, locked);
+                let idle_secs = if mins > 0 {
+                    platform::system_idle_seconds()
+                } else {
+                    0
+                };
+                let locked = if on_lock {
+                    platform::is_workstation_locked_or_screensaver()
+                } else {
+                    false
+                };
+                let should_away = platform::should_be_auto_away(mins, on_lock, idle_secs, locked);
                 if last_auto_away.replace(should_away) != should_away {
                     ctrl.send(AppCommand::SetAutoAway { away: should_away });
                 }

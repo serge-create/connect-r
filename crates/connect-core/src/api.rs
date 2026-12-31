@@ -1,6 +1,8 @@
+use std::collections::HashSet;
+use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -14,6 +16,7 @@ use tracing::{debug, warn};
 use url::Url;
 use uuid::Uuid;
 
+use crate::diagnostics::sanitize_log_detail;
 use crate::error::ConnectError;
 use crate::models::{
     ActiveSessionResponse, AuthSessionRequest, AuthSessionResponse, AuthorizationQrCodeResponse,
@@ -87,53 +90,382 @@ pub fn md5_bytes_hex(bytes: &[u8]) -> String {
     result.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
+fn is_loopback_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => v4.is_loopback(),
+        IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    }
+}
+
+pub(crate) fn is_loopback_host(host: &str) -> bool {
+    let trimmed = host.trim();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let canonical = unbracketed.trim_end_matches('.');
+    if canonical.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    canonical.parse::<IpAddr>().is_ok_and(is_loopback_ip)
+}
+
+/// Returns `true` for IPs that must NEVER be reached via DNS resolution even
+/// for configured proxy or same-origin hosts (link-local/cloud metadata
+/// `169.254.0.0/16` and `fe80::/10`, `0.0.0.0/8`, unspecified, broadcast,
+/// multicast, and documentation ranges).
+pub(crate) fn is_always_blocked_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_this_network = o[0] == 0;
+            let is_benchmark = o[0] == 198 && (o[1] & 0xfe) == 18;
+            is_this_network
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.is_documentation()
+                || is_benchmark
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_always_blocked_ip(IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            let is_site_local = (seg0 & 0xffc0) == 0xfec0;
+            v6.is_unspecified() || v6.is_multicast() || is_link_local || is_site_local
+        }
+    }
+}
+
+/// Returns `true` for RFC 1918 / CGNAT / IPv6 ULA corporate LAN private ranges
+/// that may legitimately host an enterprise proxy or on-prem 1C-Connect server.
+pub(crate) fn is_private_lan_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            let is_cgnat = o[0] == 100 && (o[1] & 0b1100_0000) == 64;
+            v4.is_private() || is_cgnat
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_private_lan_ip(IpAddr::V4(v4));
+            }
+            let seg0 = v6.segments()[0];
+            (seg0 & 0xfe00) == 0xfc00
+        }
+    }
+}
+
+pub(crate) fn is_private_or_special_ip(ip: IpAddr) -> bool {
+    is_always_blocked_ip(ip) || is_private_lan_ip(ip) || is_loopback_ip(ip)
+}
+
+fn canonicalize_host_key(host: &str) -> String {
+    let trimmed = host.trim();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    unbracketed.trim_end_matches('.').to_ascii_lowercase()
+}
+
+pub(crate) fn extract_proxy_hosts<'a>(
+    vars: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> HashSet<String> {
+    let mut hosts = HashSet::new();
+    for (key, val) in vars {
+        if !(key.eq_ignore_ascii_case("https_proxy")
+            || key.eq_ignore_ascii_case("http_proxy")
+            || key.eq_ignore_ascii_case("all_proxy"))
+        {
+            continue;
+        }
+        let trimmed = val.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let parsed = if trimmed.contains("://") {
+            Url::parse(trimmed).ok()
+        } else {
+            Url::parse(&format!("http://{trimmed}")).ok()
+        };
+        if let Some(host) = parsed.and_then(|u| u.host_str().map(canonicalize_host_key)) {
+            if !host.is_empty() {
+                hosts.insert(host);
+            }
+        }
+    }
+    hosts
+}
+
+fn extract_proxy_hosts_from_env() -> HashSet<String> {
+    let env_pairs: Vec<(String, String)> = std::env::vars().collect();
+    extract_proxy_hosts(
+        env_pairs
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.as_str())),
+    )
+}
+
+pub(crate) fn is_always_blocked_host(host: &str) -> bool {
+    let canonical = canonicalize_host_key(host);
+    canonical.parse::<IpAddr>().is_ok_and(is_always_blocked_ip)
+}
+
+pub(crate) fn is_private_or_loopback_host(host: &str) -> bool {
+    let canonical = canonicalize_host_key(host);
+    if canonical == "localhost" || canonical.ends_with(".localhost") {
+        return true;
+    }
+    if let Ok(ip) = canonical.parse::<IpAddr>() {
+        return is_private_or_special_ip(ip);
+    }
+    false
+}
+
+pub(crate) fn filter_resolved_addrs_with_policy(
+    addrs: impl IntoIterator<Item = SocketAddr>,
+    allow_loopback: bool,
+    allow_private_lan: bool,
+    allow_proxy_loopback: bool,
+) -> Result<Vec<SocketAddr>, std::io::Error> {
+    let mut valid = Vec::new();
+    for addr in addrs {
+        let ip = addr.ip();
+        let blocked = if is_always_blocked_ip(ip) {
+            true
+        } else if is_loopback_ip(ip) {
+            !(allow_loopback || allow_proxy_loopback)
+        } else if is_private_lan_ip(ip) {
+            !allow_private_lan
+        } else {
+            false
+        };
+        if blocked {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                format!("DNS resolved to blocked private/special IP address: {ip}"),
+            ));
+        }
+        valid.push(addr);
+    }
+    if valid.is_empty() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "DNS lookup returned no addresses",
+        ));
+    }
+    Ok(valid)
+}
+
+#[cfg(test)]
+pub(crate) fn filter_resolved_addrs(
+    addrs: impl IntoIterator<Item = SocketAddr>,
+    allow_loopback: bool,
+) -> Result<Vec<SocketAddr>, std::io::Error> {
+    filter_resolved_addrs_with_policy(addrs, allow_loopback, false, false)
+}
+
+struct SafeDnsResolver {
+    allow_loopback: bool,
+    proxy_hosts: Arc<HashSet<String>>,
+    allowed_server_hosts: Arc<RwLock<HashSet<String>>>,
+}
+
+impl reqwest::dns::Resolve for SafeDnsResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let allow_loopback = self.allow_loopback;
+        let key = canonicalize_host_key(name.as_str());
+        let is_proxy = self.proxy_hosts.contains(&key);
+        let is_allowed_server = self
+            .allowed_server_hosts
+            .read()
+            .map(|g| g.contains(&key))
+            .unwrap_or(false);
+        let allow_private_lan = is_proxy || is_allowed_server;
+        Box::pin(async move {
+            let host = name.as_str();
+            let resolved = tokio::net::lookup_host((host, 0)).await?;
+            let filtered = filter_resolved_addrs_with_policy(
+                resolved,
+                allow_loopback,
+                allow_private_lan,
+                is_proxy,
+            )?;
+            let addrs: reqwest::dns::Addrs = Box::new(filtered.into_iter());
+            Ok(addrs)
+        })
+    }
+}
+
+fn is_loopback_server(fs_url: &str, rest_url: &str) -> bool {
+    [fs_url, rest_url].iter().any(|base| {
+        let trimmed = base.trim();
+        !trimmed.is_empty()
+            && Url::parse(trimmed)
+                .ok()
+                .and_then(|u| u.host_str().map(is_loopback_host))
+                .unwrap_or(false)
+    })
+}
+
+fn url_targets_loopback(url: &str) -> bool {
+    Url::parse(url)
+        .ok()
+        .and_then(|u| u.host_str().map(is_loopback_host))
+        .unwrap_or(false)
+}
+
+fn validate_endpoint_host_and_path(host: &str, path: &str) -> bool {
+    if host.is_empty()
+        || host
+            .chars()
+            .any(|c| matches!(c, '@' | '?' | '#' | '/' | '\\') || c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    if path
+        .chars()
+        .any(|c| matches!(c, '?' | '#' | '\\') || c.is_whitespace() || c.is_control())
+    {
+        return false;
+    }
+    true
+}
+
+fn validate_strict_url(
+    parsed: &Url,
+    secure_scheme: &str,
+    insecure_scheme: &str,
+    raw: &str,
+) -> Result<(), ConnectError> {
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(ConnectError::InvalidServerUrl(format!(
+            "адрес сервера не должен содержать userinfo: {}",
+            redact_url_for_log(raw)
+        )));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(ConnectError::InvalidServerUrl(format!(
+            "базовый адрес сервера не должен содержать query/fragment: {}",
+            redact_url_for_log(raw)
+        )));
+    }
+    let host = parsed
+        .host_str()
+        .filter(|h| !h.is_empty())
+        .ok_or_else(|| ConnectError::InvalidServerUrl("отсутствует хост сервера".to_string()))?;
+    let scheme = parsed.scheme();
+    if scheme == secure_scheme || (scheme == insecure_scheme && is_loopback_host(host)) {
+        Ok(())
+    } else {
+        Err(ConnectError::InvalidServerUrl(format!(
+            "требуется {secure_scheme}:// для не-loopback хоста ({host})"
+        )))
+    }
+}
+
+pub(crate) fn redact_url_for_log(raw: &str) -> String {
+    if let Ok(mut parsed) = Url::parse(raw) {
+        let _ = parsed.set_username("");
+        let _ = parsed.set_password(None);
+        if parsed.query().is_some() {
+            parsed.set_query(Some("<redacted>"));
+        }
+        parsed.set_fragment(None);
+        return parsed.to_string();
+    }
+    sanitize_log_detail(raw)
+}
+
+fn sanitize_network_error(err: &reqwest::Error) -> String {
+    sanitize_log_detail(&err.to_string())
+}
+
+fn validate_ticket_file_id(file_id: &str) -> Result<&str, ConnectError> {
+    let trimmed = file_id.trim();
+    if trimmed.is_empty()
+        || trimmed != file_id
+        || trimmed == "."
+        || trimmed == ".."
+        || trimmed
+            .chars()
+            .any(|c| matches!(c, '/' | '\\' | '?' | '#') || c.is_control())
+    {
+        return Err(ConnectError::InvalidServerUrl(
+            "некорректный идентификатор файла заявки".to_string(),
+        ));
+    }
+    Ok(trimmed)
+}
+
+/// Validates and normalizes an XMPP WebSocket URL (`wss://`, or `ws://` strictly
+/// on loopback hosts; `https://`/`http://` are upgraded to `wss://`/`ws://`).
+pub(crate) fn normalize_ws_connect_url(raw: &str) -> Result<String, ConnectError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(ConnectError::InvalidServerUrl(
+            "пустой адрес XMPP WebSocket".to_string(),
+        ));
+    }
+    let rewritten = if let Some(rest) = trimmed.strip_prefix("https://") {
+        format!("wss://{rest}")
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("ws://{rest}")
+    } else {
+        trimmed.to_string()
+    };
+    let parsed = Url::parse(&rewritten)
+        .map_err(|e| ConnectError::InvalidServerUrl(format!("некорректный XMPP URL ({e})")))?;
+    validate_strict_url(&parsed, "wss", "ws", raw)?;
+    Ok(parsed.to_string())
+}
+
 /// Resolves the file server base URL from `POST v1/auth/session/` (`servers.fs`).
 ///
 /// The protocol uses the highest-priority (first) FS endpoint and builds
 /// `<scheme>://<host><urlPath>`, ignoring the `port` field.
 pub fn fs_base_url(servers: &ServersResponse) -> Option<String> {
-    let endpoint: &EndpointResponse = servers.fs.iter().find(|e| {
-        e.host
+    servers.fs.iter().find_map(|endpoint: &EndpointResponse| {
+        let host = endpoint.host.as_deref()?.trim();
+        let protocol = endpoint
+            .protocol
             .as_deref()
-            .map(|h| !h.trim().is_empty())
-            .unwrap_or(false)
-    })?;
-    let host = endpoint.host.as_deref()?.trim();
-    let protocol = endpoint.protocol.as_deref().unwrap_or("").trim().to_ascii_lowercase();
-    let scheme = match protocol.as_str() {
-        "http" => {
-            if endpoint.secure {
-                "https"
-            } else {
-                "http"
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let scheme = match protocol.as_str() {
+            "http" | "" => {
+                if endpoint.secure {
+                    "https"
+                } else {
+                    "http"
+                }
             }
+            // Reject ws/wss/tcp or unknown protocols for HTTP file server base URL.
+            _ => return None,
+        };
+        let mut path = endpoint.url.as_deref().unwrap_or("").trim().to_string();
+        if !validate_endpoint_host_and_path(host, &path) {
+            return None;
         }
-        "ws" => {
-            if endpoint.secure {
-                "wss"
-            } else {
-                "ws"
-            }
+        if !path.is_empty() && !path.starts_with('/') {
+            path.insert(0, '/');
         }
-        "tcp" => return None,
-        // Be lenient when the server omits `protocol`.
-        _ => {
-            if endpoint.secure {
-                "https"
-            } else {
-                "http"
-            }
+        let candidate = format!("{scheme}://{host}{path}");
+        let parsed = Url::parse(&candidate).ok()?;
+        validate_strict_url(&parsed, "https", "http", &candidate).ok()?;
+        let mut base = parsed.to_string();
+        if !base.ends_with('/') {
+            base.push('/');
         }
-    };
-    let mut path = endpoint.url.clone().unwrap_or_default();
-    if !path.is_empty() && !path.starts_with('/') {
-        path.insert(0, '/');
-    }
-    let mut base = format!("{scheme}://{host}{path}");
-    if !base.ends_with('/') {
-        base.push('/');
-    }
-    Some(base)
+        Some(base)
+    })
 }
 
 /// Resolves the XMPP WebSocket URL from `POST v1/auth/session/` (`servers.xmpp.endpoints`).
@@ -145,38 +477,32 @@ pub fn xmpp_ws_url(servers: &ServersResponse) -> Option<String> {
     let xmpp = servers.xmpp.as_ref()?;
     xmpp.endpoints.iter().find_map(|endpoint| {
         let host = endpoint.host.as_deref()?.trim();
-        if host.is_empty() {
-            return None;
-        }
         let protocol = endpoint
             .protocol
             .as_deref()
             .unwrap_or("")
             .trim()
             .to_ascii_lowercase();
-        let scheme = match protocol.as_str() {
-            "ws" | "" => {
-                if endpoint.secure {
-                    "wss"
-                } else {
-                    "ws"
-                }
-            }
-            "http" => {
-                if endpoint.secure {
-                    "https"
-                } else {
-                    "http"
-                }
-            }
-            "tcp" => return None,
+        let (scheme, secure_scheme, insecure_scheme) = match protocol.as_str() {
+            "ws" | "" => (if endpoint.secure { "wss" } else { "ws" }, "wss", "ws"),
+            "http" => (
+                if endpoint.secure { "https" } else { "http" },
+                "https",
+                "http",
+            ),
             _ => return None,
         };
         let mut path = endpoint.url.as_deref().unwrap_or("").trim().to_string();
+        if !validate_endpoint_host_and_path(host, &path) {
+            return None;
+        }
         if !path.is_empty() && !path.starts_with('/') {
             path.insert(0, '/');
         }
-        Some(format!("{scheme}://{host}{path}"))
+        let candidate = format!("{scheme}://{host}{path}");
+        let parsed = Url::parse(&candidate).ok()?;
+        validate_strict_url(&parsed, secure_scheme, insecure_scheme, &candidate).ok()?;
+        Some(parsed.to_string())
     })
 }
 
@@ -230,13 +556,14 @@ pub fn normalize_base_url(raw: &str) -> Result<String, ConnectError> {
             "пустой адрес сервера".to_string(),
         ));
     }
-    let with_scheme = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+    let with_scheme = if trimmed.contains("://") {
         trimmed.to_string()
     } else {
         format!("https://{trimmed}")
     };
     let parsed = Url::parse(&with_scheme)
-        .map_err(|e| ConnectError::InvalidServerUrl(format!("{raw} ({e})")))?;
+        .map_err(|e| ConnectError::InvalidServerUrl(format!("{} ({e})", redact_url_for_log(raw))))?;
+    validate_strict_url(&parsed, "https", "http", raw)?;
     let mut normalized = parsed.to_string();
     if !normalized.ends_with('/') {
         normalized.push('/');
@@ -244,36 +571,215 @@ pub fn normalize_base_url(raw: &str) -> Result<String, ConnectError> {
     Ok(normalized)
 }
 
+pub(crate) fn validate_transfer_redirect(
+    next: &Url,
+    previous: &[Url],
+    status: StatusCode,
+) -> Result<(), &'static str> {
+    if previous.len() >= 5 {
+        return Err("too many redirects");
+    }
+    if !next.username().is_empty() || next.password().is_some() {
+        return Err("redirect target with userinfo blocked");
+    }
+    let Some(next_host) = next.host_str().filter(|h| !h.is_empty()) else {
+        return Err("redirect target missing host");
+    };
+    let Some(orig) = previous.first() else {
+        return Err("missing original request url");
+    };
+    let orig_is_loopback = orig.host_str().is_some_and(is_loopback_host);
+
+    // Forbid https -> http downgrade and non-http(s) schemes.
+    match next.scheme() {
+        "https" => {}
+        "http" => {
+            let prev_was_https = previous.iter().any(|u| u.scheme() == "https");
+            if prev_was_https || !orig_is_loopback || !is_loopback_host(next_host) {
+                return Err("insecure redirect blocked");
+            }
+        }
+        _ => return Err("unsupported redirect scheme"),
+    }
+
+    // Always forbid redirecting to link-local/metadata/0.0.0.0/8/multicast.
+    if is_always_blocked_host(next_host) {
+        return Err("redirect to blocked special/metadata host blocked");
+    }
+
+    let same_origin_as_orig = orig.scheme().eq_ignore_ascii_case(next.scheme())
+        && orig
+            .host_str()
+            .is_some_and(|h| h.eq_ignore_ascii_case(next_host))
+        && orig.port_or_known_default() == next.port_or_known_default();
+
+    // Forbid redirecting to loopback/private/link-local IPs unless origin itself is loopback
+    // or the redirect stays on the exact same configured private LAN origin.
+    if !orig_is_loopback && is_private_or_loopback_host(next_host) && !same_origin_as_orig {
+        return Err("redirect to private/loopback host blocked");
+    }
+    if orig_is_loopback
+        && is_private_or_loopback_host(next_host)
+        && !is_loopback_host(next_host)
+    {
+        return Err("redirect to private/link-local host blocked");
+    }
+
+    // Method-preserving 307/308 redirects must never leave the current origin
+    // (protects non-GET/HEAD request bodies from cross-host exfiltration).
+    if matches!(
+        status,
+        StatusCode::TEMPORARY_REDIRECT | StatusCode::PERMANENT_REDIRECT
+    ) {
+        let prev = previous.last().unwrap_or(orig);
+        let same_origin = prev.scheme().eq_ignore_ascii_case(next.scheme())
+            && prev
+                .host_str()
+                .is_some_and(|h| h.eq_ignore_ascii_case(next_host))
+            && prev.port_or_known_default() == next.port_or_known_default();
+        if !same_origin {
+            return Err("cross-origin 307/308 redirect blocked");
+        }
+    }
+
+    Ok(())
+}
+
+/// Strict same-origin redirect validator for authenticated REST API calls:
+/// max 3 hops, exact same scheme/host/port, no userinfo, never downgrades
+/// `https://` to `http://`. Stops (returns 3xx to caller without following)
+/// on any cross-origin or disallowed redirect so tokens never leave origin.
+pub(crate) fn validate_same_origin_redirect(
+    next: &Url,
+    previous: &[Url],
+) -> Result<(), &'static str> {
+    if previous.len() >= 3 {
+        return Err("too many same-origin redirects");
+    }
+    if !next.username().is_empty() || next.password().is_some() {
+        return Err("redirect target with userinfo blocked");
+    }
+    let Some(next_host) = next.host_str().filter(|h| !h.is_empty()) else {
+        return Err("redirect target missing host");
+    };
+    let Some(orig) = previous.first() else {
+        return Err("missing original request url");
+    };
+    let Some(orig_host) = orig.host_str().filter(|h| !h.is_empty()) else {
+        return Err("original url missing host");
+    };
+    // Never downgrade HTTPS -> HTTP; require exact scheme, host, and port match.
+    if previous.iter().any(|u| u.scheme().eq_ignore_ascii_case("https"))
+        && !next.scheme().eq_ignore_ascii_case("https")
+    {
+        return Err("https downgrade redirect blocked");
+    }
+    let same_origin = orig.scheme().eq_ignore_ascii_case(next.scheme())
+        && orig_host.eq_ignore_ascii_case(next_host)
+        && orig.port_or_known_default() == next.port_or_known_default();
+    if !same_origin {
+        return Err("cross-origin api redirect blocked");
+    }
+    Ok(())
+}
+
+fn same_origin_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        match validate_same_origin_redirect(attempt.url(), attempt.previous()) {
+            Ok(()) => attempt.follow(),
+            Err(_) => attempt.stop(),
+        }
+    })
+}
+
+fn transfer_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        match validate_transfer_redirect(attempt.url(), attempt.previous(), attempt.status()) {
+            Ok(()) => attempt.follow(),
+            Err(reason) => attempt.error(reason),
+        }
+    })
+}
+
 #[derive(Clone)]
 pub struct ConnectApiClient {
     http: Client,
     transfer_http: Client,
+    transfer_http_loopback: Client,
+    upload_http: Client,
+    allowed_server_hosts: Arc<RwLock<HashSet<String>>>,
     device_name: String,
 }
 
 impl ConnectApiClient {
     pub fn new() -> Result<Self, ConnectError> {
+        let proxy_hosts = Arc::new(extract_proxy_hosts_from_env());
+        let allowed_server_hosts = Arc::new(RwLock::new(HashSet::new()));
+
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(20))
             .timeout(Duration::from_secs(45))
+            .redirect(same_origin_redirect_policy())
             .tcp_keepalive(Duration::from_secs(15))
             .tcp_nodelay(true)
             .pool_idle_timeout(Duration::from_secs(30))
             .user_agent(USER_AGENT)
             .build()
-            .map_err(|e| ConnectError::Network(e.to_string()))?;
+            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
 
         // Dedicated file-transfer client without a short global total timeout so
-        // large uploads/downloads (up to 100 MiB) do not abort on slow links.
+        // large downloads (up to 100 MiB) do not abort on slow links. Blocks DNS
+        // resolution to any third-party private, loopback, or special-use IP
+        // while exempting configured corporate proxies and same-origin servers
+        // (link-local/metadata 169.254.0.0/16 and fe80::/10 are ALWAYS blocked).
         let transfer_http = Client::builder()
             .connect_timeout(Duration::from_secs(20))
             .read_timeout(Duration::from_secs(60))
+            .redirect(transfer_redirect_policy())
+            .dns_resolver(Arc::new(SafeDnsResolver {
+                allow_loopback: false,
+                proxy_hosts: proxy_hosts.clone(),
+                allowed_server_hosts: allowed_server_hosts.clone(),
+            }))
             .tcp_keepalive(Duration::from_secs(15))
             .tcp_nodelay(true)
             .pool_idle_timeout(Duration::from_secs(30))
             .user_agent(USER_AGENT)
             .build()
-            .map_err(|e| ConnectError::Network(e.to_string()))?;
+            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
+
+        // Loopback-enabled transfer client used only when the configured server
+        // and target are loopback (e.g. `--demo` mock server / local tests);
+        // still blocks third-party RFC1918, link-local (169.254.0.0/16), and
+        // other special IPs.
+        let transfer_http_loopback = Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(60))
+            .redirect(transfer_redirect_policy())
+            .dns_resolver(Arc::new(SafeDnsResolver {
+                allow_loopback: true,
+                proxy_hosts,
+                allowed_server_hosts: allowed_server_hosts.clone(),
+            }))
+            .tcp_keepalive(Duration::from_secs(15))
+            .tcp_nodelay(true)
+            .pool_idle_timeout(Duration::from_secs(30))
+            .user_agent(USER_AGENT)
+            .build()
+            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
+
+        // Non-GET file upload / POST-transfer client: never follows redirects so
+        // multipart payloads and auth headers cannot be bounced to another host.
+        let upload_http = Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .read_timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .tcp_keepalive(Duration::from_secs(15))
+            .tcp_nodelay(true)
+            .pool_idle_timeout(Duration::from_secs(30))
+            .user_agent(USER_AGENT)
+            .build()
+            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
 
         let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows-PC".to_string());
         let device_name = format!("{host} Коннект-Р {APP_VERSION}");
@@ -281,8 +787,38 @@ impl ConnectApiClient {
         Ok(Self {
             http,
             transfer_http,
+            transfer_http_loopback,
+            upload_http,
+            allowed_server_hosts,
             device_name,
         })
+    }
+
+    fn allow_configured_server_hosts(&self, urls: &[&str]) {
+        if let Ok(mut guard) = self.allowed_server_hosts.write() {
+            for raw in urls {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(parsed) = Url::parse(trimmed) {
+                    if let Some(host) = parsed.host_str().filter(|h| !h.is_empty()) {
+                        let key = canonicalize_host_key(host);
+                        if !key.is_empty() {
+                            guard.insert(key);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn transfer_client(&self, allow_loopback: bool) -> &Client {
+        if allow_loopback {
+            &self.transfer_http_loopback
+        } else {
+            &self.transfer_http
+        }
     }
 
     async fn send_once<B: Serialize + ?Sized>(
@@ -331,25 +867,27 @@ impl ConnectApiClient {
                 req = req.json(b);
             }
 
-            debug!(%method, %url, attempt, "HTTP request");
+            let log_url = redact_url_for_log(url);
+            debug!(%method, url = %log_url, attempt, "HTTP request");
             match req.send().await {
                 Ok(resp) => {
                     let status = resp.status();
                     let text = resp
                         .text()
                         .await
-                        .map_err(|e| ConnectError::Network(e.to_string()))?;
+                        .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
 
                     if status.is_server_error() && attempt + 1 < attempts {
-                        warn!(%url, %status, attempt, "Server 5xx, retrying");
+                        warn!(url = %log_url, %status, attempt, "Server 5xx, retrying");
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                         continue;
                     }
                     return Ok((status, text));
                 }
                 Err(e) => {
-                    warn!(%url, error = %e, attempt, "HTTP transport error");
-                    last_err = Some(e.to_string());
+                    let err_msg = sanitize_network_error(&e);
+                    warn!(url = %log_url, error = %err_msg, attempt, "HTTP transport error");
+                    last_err = Some(err_msg);
                     if attempt + 1 < attempts {
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                     }
@@ -430,7 +968,7 @@ impl ConnectApiClient {
             StatusCode::TOO_MANY_REQUESTS => Err(ConnectError::RateLimited(parse_limit_timeout(&text))),
             _ => Err(ConnectError::ServerError {
                 status: status.as_u16(),
-                body: text,
+                body: "(response body redacted)".to_string(),
             }),
         }
     }
@@ -464,7 +1002,7 @@ impl ConnectApiClient {
             StatusCode::UNAUTHORIZED => Err(ConnectError::TokenExpired),
             _ => Err(ConnectError::ServerError {
                 status: status.as_u16(),
-                body: text,
+                body: "(response body redacted)".to_string(),
             }),
         }
     }
@@ -472,7 +1010,7 @@ impl ConnectApiClient {
     pub async fn logout(&self, rest_url: &str, token: &str) -> Result<(), ConnectError> {
         let base = normalize_base_url(rest_url)?;
         let url = format!("{base}v1/auth/logout/");
-        let (status, text) = self
+        let (status, _text) = self
             .send_with_retry::<serde_json::Value>(Method::POST, &url, Some(token), None)
             .await?;
         if status.is_success() || status == StatusCode::UNAUTHORIZED {
@@ -480,7 +1018,7 @@ impl ConnectApiClient {
         } else {
             Err(ConnectError::ServerError {
                 status: status.as_u16(),
-                body: text,
+                body: "(response body redacted)".to_string(),
             })
         }
     }
@@ -500,6 +1038,76 @@ impl ConnectApiClient {
             StatusCode::UNAUTHORIZED => Err(ConnectError::TokenExpired),
             _ => Err(ConnectError::ServerError {
                 status: status.as_u16(),
+                body: "(response body redacted)".to_string(),
+            }),
+        }
+    }
+
+    /// Updates per-conference mute/notifications setting via
+    /// `PATCH v2/conference/?id=<conference_id>` (`multipart/form-data`,
+    /// part `is_notifications_enabled="true"|"false"`), returning the authoritative
+    /// conference options from the server response for XMPP broadcast parity.
+    pub async fn patch_conference_notifications(
+        &self,
+        rest_url: &str,
+        token: &str,
+        conference_id: &str,
+        enabled: bool,
+    ) -> Result<crate::models::ConferenceOptionsPayload, ConnectError> {
+        let base = normalize_base_url(rest_url)?;
+        let mut url = Url::parse(&format!("{base}v2/conference/"))
+            .map_err(|e| ConnectError::InvalidServerUrl(e.to_string()))?;
+        url.query_pairs_mut().append_pair("id", conference_id);
+
+        let form = reqwest::multipart::Form::new().text(
+            "is_notifications_enabled",
+            if enabled { "true" } else { "false" },
+        );
+        let resp = self
+            .http
+            .patch(url)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .bearer_auth(token)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
+        let status = resp.status();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
+        match status {
+            StatusCode::OK | StatusCode::NO_CONTENT => {
+                let mut opts = crate::models::ConferenceOptionsPayload {
+                    notifications_enabled: enabled,
+                    ..Default::default()
+                };
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&text) {
+                    if let Some(v) = val.get("notifications_enabled").and_then(|b| b.as_bool()) {
+                        opts.notifications_enabled = v;
+                    }
+                    opts.allow_view_full_history =
+                        val.get("allow_view_full_history").and_then(|b| b.as_bool());
+                    opts.allow_add_members_by_members = val
+                        .get("allow_add_members_by_members")
+                        .and_then(|b| b.as_bool());
+                    opts.access_by_public_link =
+                        val.get("access_by_public_link").and_then(|b| b.as_bool());
+                    opts.public_conference_id = val
+                        .get("public_conference_id")
+                        .and_then(|s| s.as_str())
+                        .map(str::to_string);
+                    opts.public_link = val
+                        .get("public_link")
+                        .and_then(|s| s.as_str())
+                        .map(str::to_string);
+                }
+                Ok(opts)
+            }
+            StatusCode::UNAUTHORIZED => Err(ConnectError::TokenExpired),
+            _ => Err(ConnectError::ServerError {
+                status: status.as_u16(),
                 body: text,
             }),
         }
@@ -516,7 +1124,7 @@ impl ConnectApiClient {
         let payload = DeleteActiveSessionRequest {
             token: target_token.map(str::to_string),
         };
-        let (status, text) = self
+        let (status, _text) = self
             .send_with_retry(Method::DELETE, &url, Some(bearer_token), Some(&payload))
             .await?;
         if status.is_success() {
@@ -526,7 +1134,7 @@ impl ConnectApiClient {
         } else {
             Err(ConnectError::ServerError {
                 status: status.as_u16(),
-                body: text,
+                body: "(response body redacted)".to_string(),
             })
         }
     }
@@ -546,7 +1154,7 @@ impl ConnectApiClient {
             StatusCode::UNAUTHORIZED => Err(ConnectError::TokenExpired),
             _ => Err(ConnectError::ServerError {
                 status: status.as_u16(),
-                body: text,
+                body: "(response body redacted)".to_string(),
             }),
         }
     }
@@ -850,8 +1458,9 @@ impl ConnectApiClient {
     // File server (FSApi): upload/check/download
     // ------------------------------------------------------------------------
 
-    fn join_fs(fs_url: &str, path: &str) -> String {
-        format!("{}/{}", fs_url.trim_end_matches('/'), path.trim_start_matches('/'))
+    fn join_fs(fs_url: &str, path: &str) -> Result<String, ConnectError> {
+        let base = normalize_base_url(fs_url)?;
+        Ok(format!("{base}{}", path.trim_start_matches('/')))
     }
 
     /// `POST app/api/v1/check/` (FSApi file deduplication check).
@@ -863,7 +1472,7 @@ impl ConnectApiClient {
         token: &str,
         payload: &CheckFileUploadedRequest,
     ) -> Result<Option<UploadedFile>, ConnectError> {
-        let url = Self::join_fs(fs_url, "app/api/v1/check/");
+        let url = Self::join_fs(fs_url, "app/api/v1/check/")?;
         let (status, text) = self
             .send_with_retry(Method::POST, &url, Some(token), Some(payload))
             .await?;
@@ -935,7 +1544,7 @@ impl ConnectApiClient {
         data: bytes::Bytes,
         progress: Option<ProgressCallback>,
     ) -> Result<UploadedFile, ConnectError> {
-        let url = Self::join_fs(fs_url, &format!("app/api/v1/upload/{file_kind}/"));
+        let url = Self::join_fs(fs_url, &format!("app/api/v1/upload/{file_kind}/"))?;
         if let Some(ref cb) = progress {
             cb(0, Some(data.len() as u64));
         }
@@ -965,23 +1574,25 @@ impl ConnectApiClient {
         form = form.part("data", part);
 
         let req = self
-            .transfer_http
+            .upload_http
             .post(&url)
             .header("User-Agent", USER_AGENT)
             .header("X-App-Version", APP_VERSION)
             .header("Authorization", format!("Bearer {token}"))
             .multipart(form);
 
-        debug!(%url, bytes = data.len(), "FS multipart upload");
+        let log_url = redact_url_for_log(&url);
+        debug!(url = %log_url, bytes = data.len(), "FS multipart upload");
         let resp = req.send().await.map_err(|e| {
-            warn!(%url, error = %e, "FS upload transport error");
-            ConnectError::Network(e.to_string())
+            let err_msg = sanitize_network_error(&e);
+            warn!(url = %log_url, error = %err_msg, "FS upload transport error");
+            ConnectError::Network(err_msg)
         })?;
         let status = resp.status();
         let text = resp
             .text()
             .await
-            .map_err(|e| ConnectError::Network(e.to_string()))?;
+            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
         match status {
             s if s.is_success() => {
                 if text.trim().is_empty() {
@@ -1006,25 +1617,27 @@ impl ConnectApiClient {
         url: &str,
         token: &str,
         attach_auth: bool,
+        allow_loopback: bool,
         max_bytes: Option<usize>,
         progress: Option<ProgressCallback>,
     ) -> Result<Vec<u8>, ConnectError> {
         let mut last_err: Option<String> = None;
         for attempt in 0..3u32 {
             let mut req = self
-                .transfer_http
+                .transfer_client(allow_loopback)
                 .get(url)
                 .header("User-Agent", USER_AGENT)
                 .header("X-App-Version", APP_VERSION);
             if attach_auth && !token.is_empty() {
                 req = req.header("Authorization", format!("Bearer {token}"));
             }
-            debug!(url, attempt, attach_auth, "HTTP file download");
+            let log_url = redact_url_for_log(url);
+            debug!(url = %log_url, attempt, attach_auth, "HTTP file download");
             match req.send().await {
                 Ok(mut resp) => {
                     let status = resp.status();
                     if status.is_server_error() && attempt < 2 {
-                        warn!(%url, %status, attempt, "download 5xx, retrying");
+                        warn!(url = %log_url, %status, attempt, "download 5xx, retrying");
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                         continue;
                     }
@@ -1043,7 +1656,7 @@ impl ConnectApiClient {
                         while let Some(chunk) = resp
                             .chunk()
                             .await
-                            .map_err(|e| ConnectError::Network(e.to_string()))?
+                            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?
                         {
                             if let Some(limit) = max_bytes {
                                 if out.len() + chunk.len() > limit {
@@ -1080,8 +1693,9 @@ impl ConnectApiClient {
                     });
                 }
                 Err(e) => {
-                    warn!(%url, error = %e, attempt, "download transport error");
-                    last_err = Some(e.to_string());
+                    let err_msg = sanitize_network_error(&e);
+                    warn!(url = %log_url, error = %err_msg, attempt, "download transport error");
+                    last_err = Some(err_msg);
                     if attempt < 2 {
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                     }
@@ -1093,26 +1707,75 @@ impl ConnectApiClient {
         ))
     }
 
-    fn resolve_download_url(
+    pub(crate) fn resolve_download_url(
         fs_url: &str,
         rest_url: &str,
         url: &str,
     ) -> Result<(String, bool), ConnectError> {
-        if url.starts_with("http://") || url.starts_with("https://") {
-            let same_origin = should_attach_auth(url, &[fs_url, rest_url]);
-            Ok((url.to_string(), same_origin))
+        let server_is_loopback = is_loopback_server(fs_url, rest_url);
+
+        let parsed = if url.starts_with("http://") || url.starts_with("https://") {
+            Url::parse(url).map_err(|e| {
+                ConnectError::InvalidServerUrl(format!("{} ({e})", redact_url_for_log(url)))
+            })?
         } else if !fs_url.trim().is_empty() {
-            let base = Url::parse(fs_url)
-                .map_err(|e| ConnectError::InvalidServerUrl(format!("{fs_url} ({e})")))?;
-            let joined = base
-                .join(url)
-                .map_err(|e| ConnectError::InvalidServerUrl(format!("{url} ({e})")))?
-                .to_string();
-            let same_origin = should_attach_auth(&joined, &[fs_url, rest_url]);
-            Ok((joined, same_origin))
+            let base = Url::parse(fs_url).map_err(|e| {
+                ConnectError::InvalidServerUrl(format!("{} ({e})", redact_url_for_log(fs_url)))
+            })?;
+            base.join(url).map_err(|e| {
+                ConnectError::InvalidServerUrl(format!("{} ({e})", redact_url_for_log(url)))
+            })?
         } else {
-            Err(ConnectError::InvalidServerUrl(url.to_string()))
+            return Err(ConnectError::InvalidServerUrl(redact_url_for_log(url)));
+        };
+
+        if !parsed.username().is_empty() || parsed.password().is_some() {
+            return Err(ConnectError::InvalidServerUrl(
+                "URL загрузки не должен содержать userinfo".to_string(),
+            ));
         }
+        let host = parsed
+            .host_str()
+            .filter(|h| !h.is_empty())
+            .ok_or_else(|| {
+                ConnectError::InvalidServerUrl("URL загрузки не содержит хост".to_string())
+            })?;
+
+        match parsed.scheme() {
+            "https" => {}
+            "http" => {
+                if !server_is_loopback || !is_loopback_host(host) {
+                    return Err(ConnectError::InvalidServerUrl(format!(
+                        "загрузка по http:// запрещена для хоста {host}"
+                    )));
+                }
+            }
+            other => {
+                return Err(ConnectError::InvalidServerUrl(format!(
+                    "неподдерживаемая схема загрузки: {other}"
+                )));
+            }
+        }
+
+        let resolved = parsed.to_string();
+        let same_origin = should_attach_auth(&resolved, &[fs_url, rest_url]);
+
+        if is_always_blocked_host(host) {
+            return Err(ConnectError::InvalidServerUrl(format!(
+                "загрузка с локального/служебного адреса запрещена ({host})"
+            )));
+        }
+
+        if is_private_or_loopback_host(host)
+            && !(server_is_loopback && is_loopback_host(host))
+            && !(same_origin && !is_loopback_host(host))
+        {
+            return Err(ConnectError::InvalidServerUrl(format!(
+                "загрузка с локального/приватного адреса запрещена ({host})"
+            )));
+        }
+
+        Ok((resolved, same_origin))
     }
 
     /// Download by direct URL (`FSApi.downloadFile(@Url)`). Relative URLs are
@@ -1168,7 +1831,7 @@ impl ConnectApiClient {
             while let Some(chunk) = resp
                 .chunk()
                 .await
-                .map_err(|e| ConnectError::Network(e.to_string()))?
+                .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?
             {
                 let next_written = written.saturating_add(chunk.len() as u64);
                 if let Some(limit) = max_bytes {
@@ -1211,17 +1874,36 @@ impl ConnectApiClient {
             )));
         }
 
+        #[cfg(windows)]
+        Self::write_mark_of_the_web(dest_path).await;
+
         if let Some(ref cb) = progress {
             cb(written, total.or(Some(written)));
         }
         Ok(written)
     }
 
+    #[cfg(windows)]
+    async fn write_mark_of_the_web(dest_path: &Path) {
+        let mut ads = dest_path.as_os_str().to_os_string();
+        ads.push(":Zone.Identifier");
+        let ads_path = PathBuf::from(ads);
+        if let Err(err) = tokio::fs::write(&ads_path, b"[ZoneTransfer]\r\nZoneId=3\r\n").await {
+            warn!(
+                path = %dest_path.display(),
+                error = %err,
+                "Failed to write Mark-of-the-Web Zone.Identifier ADS (non-NTFS?)"
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     async fn download_get_to_file(
         &self,
         url: &str,
         token: &str,
         attach_auth: bool,
+        allow_loopback: bool,
         dest_path: &Path,
         max_bytes: Option<u64>,
         progress: Option<ProgressCallback>,
@@ -1229,19 +1911,20 @@ impl ConnectApiClient {
         let mut last_err: Option<String> = None;
         for attempt in 0..3u32 {
             let mut req = self
-                .transfer_http
+                .transfer_client(allow_loopback)
                 .get(url)
                 .header("User-Agent", USER_AGENT)
                 .header("X-App-Version", APP_VERSION);
             if attach_auth && !token.is_empty() {
                 req = req.header("Authorization", format!("Bearer {token}"));
             }
-            debug!(url, attempt, attach_auth, "HTTP streaming file download");
+            let log_url = redact_url_for_log(url);
+            debug!(url = %log_url, attempt, attach_auth, "HTTP streaming file download");
             match req.send().await {
                 Ok(resp) => {
                     let status = resp.status();
                     if status.is_server_error() && attempt < 2 {
-                        warn!(%url, %status, attempt, "streaming download 5xx, retrying");
+                        warn!(url = %log_url, %status, attempt, "streaming download 5xx, retrying");
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                         continue;
                     }
@@ -1265,8 +1948,9 @@ impl ConnectApiClient {
                     });
                 }
                 Err(e) => {
-                    warn!(%url, error = %e, attempt, "streaming download transport error");
-                    last_err = Some(e.to_string());
+                    let err_msg = sanitize_network_error(&e);
+                    warn!(url = %log_url, error = %err_msg, attempt, "streaming download transport error");
+                    last_err = Some(err_msg);
                     if attempt < 2 {
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                     }
@@ -1290,8 +1974,19 @@ impl ConnectApiClient {
         progress: Option<ProgressCallback>,
     ) -> Result<u64, ConnectError> {
         let (resolved, attach_auth) = Self::resolve_download_url(fs_url, rest_url, url)?;
-        self.download_get_to_file(&resolved, token, attach_auth, dest_path, max_bytes, progress)
-            .await
+        self.allow_configured_server_hosts(&[fs_url, rest_url]);
+        let allow_loopback =
+            is_loopback_server(fs_url, rest_url) && url_targets_loopback(&resolved);
+        self.download_get_to_file(
+            &resolved,
+            token,
+            attach_auth,
+            allow_loopback,
+            dest_path,
+            max_bytes,
+            progress,
+        )
+        .await
     }
 
     pub async fn download_by_file_id_to_file(
@@ -1315,7 +2010,7 @@ impl ConnectApiClient {
             #[serde(rename = "File")]
             file: &'a str,
         }
-        let url = Self::join_fs(fs_url, "files.php");
+        let url = Self::join_fs(fs_url, "files.php")?;
         let json = serde_json::to_string(&DownloadEnvelope {
             kind: "DownloadFile",
             data: DownloadData { file: file_id },
@@ -1323,20 +2018,21 @@ impl ConnectApiClient {
         .map_err(|e| ConnectError::Deserialization(e.to_string()))?;
 
         let mut last_err: Option<String> = None;
+        let log_url = redact_url_for_log(&url);
         for attempt in 0..3u32 {
             let req = self
-                .transfer_http
+                .upload_http
                 .post(&url)
                 .header("User-Agent", USER_AGENT)
                 .header("X-App-Version", APP_VERSION)
                 .header("Authorization", format!("Bearer {token}"))
                 .form(&[("request", json.as_str())]);
-            debug!(%url, attempt, "FS streaming download by file id");
+            debug!(url = %log_url, attempt, "FS streaming download by file id");
             match req.send().await {
                 Ok(resp) => {
                     let status = resp.status();
                     if status.is_server_error() && attempt < 2 {
-                        warn!(%url, %status, attempt, "files.php streaming 5xx, retrying");
+                        warn!(url = %log_url, %status, attempt, "files.php streaming 5xx, retrying");
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                         continue;
                     }
@@ -1360,8 +2056,9 @@ impl ConnectApiClient {
                     });
                 }
                 Err(e) => {
-                    warn!(%url, error = %e, attempt, "files.php streaming transport error");
-                    last_err = Some(e.to_string());
+                    let err_msg = sanitize_network_error(&e);
+                    warn!(url = %log_url, error = %err_msg, attempt, "files.php streaming transport error");
+                    last_err = Some(err_msg);
                     if attempt < 2 {
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                     }
@@ -1393,7 +2090,10 @@ impl ConnectApiClient {
         progress: Option<ProgressCallback>,
     ) -> Result<Vec<u8>, ConnectError> {
         let (resolved, attach_auth) = Self::resolve_download_url(fs_url, rest_url, url)?;
-        self.download_get_bytes(&resolved, token, attach_auth, None, progress)
+        self.allow_configured_server_hosts(&[fs_url, rest_url]);
+        let allow_loopback =
+            is_loopback_server(fs_url, rest_url) && url_targets_loopback(&resolved);
+        self.download_get_bytes(&resolved, token, attach_auth, allow_loopback, None, progress)
             .await
     }
 
@@ -1406,8 +2106,18 @@ impl ConnectApiClient {
         max_bytes: usize,
     ) -> Result<Vec<u8>, ConnectError> {
         let (resolved, attach_auth) = Self::resolve_download_url(fs_url, rest_url, url)?;
-        self.download_get_bytes(&resolved, token, attach_auth, Some(max_bytes), None)
-            .await
+        self.allow_configured_server_hosts(&[fs_url, rest_url]);
+        let allow_loopback =
+            is_loopback_server(fs_url, rest_url) && url_targets_loopback(&resolved);
+        self.download_get_bytes(
+            &resolved,
+            token,
+            attach_auth,
+            allow_loopback,
+            Some(max_bytes),
+            None,
+        )
+        .await
     }
 
     /// Download by file ID: `POST {fs_url}files.php` with
@@ -1444,7 +2154,7 @@ impl ConnectApiClient {
             #[serde(rename = "File")]
             file: &'a str,
         }
-        let url = Self::join_fs(fs_url, "files.php");
+        let url = Self::join_fs(fs_url, "files.php")?;
         let json = serde_json::to_string(&DownloadEnvelope {
             kind: "DownloadFile",
             data: DownloadData { file: file_id },
@@ -1452,20 +2162,21 @@ impl ConnectApiClient {
         .map_err(|e| ConnectError::Deserialization(e.to_string()))?;
 
         let mut last_err: Option<String> = None;
+        let log_url = redact_url_for_log(&url);
         for attempt in 0..3u32 {
             let req = self
-                .transfer_http
+                .upload_http
                 .post(&url)
                 .header("User-Agent", USER_AGENT)
                 .header("X-App-Version", APP_VERSION)
                 .header("Authorization", format!("Bearer {token}"))
                 .form(&[("request", json.as_str())]);
-            debug!(%url, attempt, "FS download by file id");
+            debug!(url = %log_url, attempt, "FS download by file id");
             match req.send().await {
                 Ok(mut resp) => {
                     let status = resp.status();
                     if status.is_server_error() && attempt < 2 {
-                        warn!(%url, %status, attempt, "files.php 5xx, retrying");
+                        warn!(url = %log_url, %status, attempt, "files.php 5xx, retrying");
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                         continue;
                     }
@@ -1484,7 +2195,7 @@ impl ConnectApiClient {
                         while let Some(chunk) = resp
                             .chunk()
                             .await
-                            .map_err(|e| ConnectError::Network(e.to_string()))?
+                            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?
                         {
                             if let Some(limit) = max_bytes {
                                 if out.len().saturating_add(chunk.len()) > limit {
@@ -1521,8 +2232,9 @@ impl ConnectApiClient {
                     });
                 }
                 Err(e) => {
-                    warn!(%url, error = %e, attempt, "files.php transport error");
-                    last_err = Some(e.to_string());
+                    let err_msg = sanitize_network_error(&e);
+                    warn!(url = %log_url, error = %err_msg, attempt, "files.php transport error");
+                    last_err = Some(err_msg);
                     if attempt < 2 {
                         tokio::time::sleep(Duration::from_millis(350 * (attempt as u64 + 1))).await;
                     }
@@ -1997,7 +2709,7 @@ impl ConnectApiClient {
         token: &str,
         payload: &CheckFileUploadedRequest,
     ) -> Result<Option<UploadTicketFileResponse>, ConnectError> {
-        let url = Self::join_fs(fs_url, "app/api/v1/check/");
+        let url = Self::join_fs(fs_url, "app/api/v1/check/")?;
         let (status, text) = self
             .send_with_retry(Method::POST, &url, Some(token), Some(payload))
             .await?;
@@ -2031,7 +2743,7 @@ impl ConnectApiClient {
         data: bytes::Bytes,
         progress: Option<ProgressCallback>,
     ) -> Result<UploadTicketFileResponse, ConnectError> {
-        let url = Self::join_fs(fs_url, "app/api/v1/upload/ticket/");
+        let url = Self::join_fs(fs_url, "app/api/v1/upload/ticket/")?;
         if let Some(ref cb) = progress {
             cb(0, Some(data.len() as u64));
         }
@@ -2052,23 +2764,25 @@ impl ConnectApiClient {
             .part("data", part);
 
         let req = self
-            .transfer_http
+            .upload_http
             .post(&url)
             .header("User-Agent", USER_AGENT)
             .header("X-App-Version", APP_VERSION)
             .header("Authorization", format!("Bearer {token}"))
             .multipart(form);
 
-        debug!(%url, bytes = data.len(), "FS ticket multipart upload");
+        let log_url = redact_url_for_log(&url);
+        debug!(url = %log_url, bytes = data.len(), "FS ticket multipart upload");
         let resp = req.send().await.map_err(|e| {
-            warn!(%url, error = %e, "FS ticket upload transport error");
-            ConnectError::Network(e.to_string())
+            let err_msg = sanitize_network_error(&e);
+            warn!(url = %log_url, error = %err_msg, "FS ticket upload transport error");
+            ConnectError::Network(err_msg)
         })?;
         let status = resp.status();
         let text = resp
             .text()
             .await
-            .map_err(|e| ConnectError::Network(e.to_string()))?;
+            .map_err(|e| ConnectError::Network(sanitize_network_error(&e)))?;
         match status {
             s if s.is_success() => {
                 if text.trim().is_empty() {
@@ -2118,9 +2832,13 @@ impl ConnectApiClient {
         max_bytes: Option<usize>,
         progress: Option<ProgressCallback>,
     ) -> Result<Vec<u8>, ConnectError> {
-        let encoded_id = url::form_urlencoded::byte_serialize(file_id.as_bytes()).collect::<String>();
-        let url = Self::join_fs(fs_url, &format!("app/api/v1/download/ticket/{encoded_id}"));
-        self.download_get_bytes(&url, token, true, max_bytes, progress)
+        let valid_id = validate_ticket_file_id(file_id)?;
+        self.allow_configured_server_hosts(&[fs_url]);
+        let encoded_id =
+            url::form_urlencoded::byte_serialize(valid_id.as_bytes()).collect::<String>();
+        let url = Self::join_fs(fs_url, &format!("app/api/v1/download/ticket/{encoded_id}"))?;
+        let allow_loopback = is_loopback_server(fs_url, "") && url_targets_loopback(&url);
+        self.download_get_bytes(&url, token, true, allow_loopback, max_bytes, progress)
             .await
     }
 
@@ -2133,10 +2851,22 @@ impl ConnectApiClient {
         max_bytes: Option<u64>,
         progress: Option<ProgressCallback>,
     ) -> Result<u64, ConnectError> {
-        let encoded_id = url::form_urlencoded::byte_serialize(file_id.as_bytes()).collect::<String>();
-        let url = Self::join_fs(fs_url, &format!("app/api/v1/download/ticket/{encoded_id}"));
-        self.download_get_to_file(&url, token, true, dest_path, max_bytes, progress)
-            .await
+        let valid_id = validate_ticket_file_id(file_id)?;
+        self.allow_configured_server_hosts(&[fs_url]);
+        let encoded_id =
+            url::form_urlencoded::byte_serialize(valid_id.as_bytes()).collect::<String>();
+        let url = Self::join_fs(fs_url, &format!("app/api/v1/download/ticket/{encoded_id}"))?;
+        let allow_loopback = is_loopback_server(fs_url, "") && url_targets_loopback(&url);
+        self.download_get_to_file(
+            &url,
+            token,
+            true,
+            allow_loopback,
+            dest_path,
+            max_bytes,
+            progress,
+        )
+        .await
     }
 }
 

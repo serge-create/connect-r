@@ -23,12 +23,224 @@ fn default_auto_download_max_mb() -> u32 {
     1
 }
 
-fn default_language() -> String {
-    "Русский".to_string()
+fn default_clients_period_days() -> u32 {
+    app_model::DEFAULT_CLIENTS_PERIOD_DAYS
 }
 
-fn default_ticket_col_flags() -> u32 {
-    0xFFFF
+fn default_birthday_notify_days() -> u32 {
+    7
+}
+
+pub const CLIENTS_PERIOD_OPTIONS: &[(u32, &str)] = &[
+    (7, "7 дней"),
+    (30, "30 дней"),
+    (60, "60 дней"),
+    (90, "90 дней"),
+];
+
+pub fn clients_period_to_index(days: u32) -> i32 {
+    let norm = app_model::normalize_clients_period_days(days);
+    CLIENTS_PERIOD_OPTIONS
+        .iter()
+        .position(|(d, _)| *d == norm)
+        .map(|i| i as i32)
+        .unwrap_or(2)
+}
+
+pub fn clients_period_index_to_days(idx: i32) -> u32 {
+    CLIENTS_PERIOD_OPTIONS
+        .get(idx.max(0) as usize)
+        .map(|(d, _)| *d)
+        .unwrap_or(app_model::DEFAULT_CLIENTS_PERIOD_DAYS)
+}
+
+pub const BIRTHDAY_NOTIFY_OPTIONS: &[(u32, &str)] = &[
+    (0, "Никогда"),
+    (1, "За 1 день"),
+    (2, "За 2 дня"),
+    (3, "За 3 дня"),
+    (7, "За неделю"),
+    (30, "За месяц"),
+];
+
+pub fn normalize_birthday_notify_days(days: u32) -> u32 {
+    match days {
+        0 | 1 | 2 | 3 | 7 | 30 => days,
+        _ => 7,
+    }
+}
+
+pub fn birthday_notify_to_index(days: u32) -> i32 {
+    let norm = normalize_birthday_notify_days(days);
+    BIRTHDAY_NOTIFY_OPTIONS
+        .iter()
+        .position(|(d, _)| *d == norm)
+        .map(|i| i as i32)
+        .unwrap_or(4)
+}
+
+pub fn birthday_notify_index_to_days(idx: i32) -> u32 {
+    BIRTHDAY_NOTIFY_OPTIONS
+        .get(idx.max(0) as usize)
+        .map(|(d, _)| *d)
+        .unwrap_or(7)
+}
+
+/// Match flags for Settings sidebar search & card highlighting (`8.1`).
+/// When `active == false`, all pages are visible and no card is dimmed/highlighted.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsSearchMatch {
+    pub active: bool,
+    pub page_visible: [bool; 7],
+    pub card_appearance: bool,
+    pub card_general_main: bool,
+    pub card_auto_away: bool,
+    pub card_connection: bool,
+    pub card_about: bool,
+    pub card_voice_speaker: bool,
+    pub card_voice_mic: bool,
+    pub card_notifications: bool,
+    pub card_devices_this: bool,
+    pub card_devices_other: bool,
+    pub card_devices_mobile: bool,
+    pub card_storage_auto: bool,
+    pub card_storage_path: bool,
+    pub card_storage_cache: bool,
+    pub card_remote_code: bool,
+    pub card_remote_auth: bool,
+    pub card_remote_status: bool,
+}
+
+impl Default for SettingsSearchMatch {
+    fn default() -> Self {
+        Self {
+            active: false,
+            page_visible: [true; 7],
+            card_appearance: true,
+            card_general_main: true,
+            card_auto_away: true,
+            card_connection: true,
+            card_about: true,
+            card_voice_speaker: true,
+            card_voice_mic: true,
+            card_notifications: true,
+            card_devices_this: true,
+            card_devices_other: true,
+            card_devices_mobile: true,
+            card_storage_auto: true,
+            card_storage_path: true,
+            card_storage_cache: true,
+            card_remote_code: true,
+            card_remote_auth: true,
+            card_remote_status: true,
+        }
+    }
+}
+
+impl SettingsSearchMatch {
+    pub fn first_visible_page(&self) -> Option<i32> {
+        self.page_visible
+            .iter()
+            .position(|&v| v)
+            .map(|i| i as i32)
+    }
+
+    pub fn any_visible(&self) -> bool {
+        self.page_visible.iter().any(|&v| v)
+    }
+}
+
+pub fn match_settings_search(query: &str, has_clients_period: bool) -> SettingsSearchMatch {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return SettingsSearchMatch::default();
+    }
+    let hit = |haystack: &str| haystack.contains(&q);
+
+    let p0 = hit(
+        "профиль личные данные фамилия имя отчество должность подразделение организация e-mail email почта телефон дата рождения аккаунт логин выйти выход",
+    );
+
+    let card_appearance = hit(
+        "оформление тема светлая тёмная темная как в системе цветовая схема красная зеленая синяя серая аппаратное ускорение рендер gpu software",
+    );
+    let mut general_main_kw = String::from(
+        "основные параметры сворачивать в трей закрытие запускать вместе с windows автозапуск запуск в свернутом режиме записывать логи лог файл папка логов язык русский орфография отчеты",
+    );
+    if has_clients_period {
+        general_main_kw.push_str(" сохранять пользователя списке клиентов период хранения 7 30 60 90 дней");
+    }
+    let card_general_main = hit(&general_main_kw);
+    let card_auto_away = hit(
+        "автоматическая смена статуса нет на месте переводить неактивность бездействие блокировка экрана заставка мин",
+    );
+    let card_connection = hit(
+        "параметры подключения тип соединения прокси диагностика подключения проверка хостов сервер",
+    );
+    let card_about = hit("о приложении коннект-р версия обновления");
+    let p1 = hit("общие настройки оформление подключение о программе")
+        || card_appearance
+        || card_general_main
+        || card_auto_away
+        || card_connection
+        || card_about;
+
+    let card_voice_speaker = hit("параметры динамиков устройство вывода громкость динамики звук");
+    let card_voice_mic = hit("параметры микрофона устройство ввода громкость усилитель микрофон");
+    let p2 = hit("голосовая связь динамики микрофон звонки") || card_voice_speaker || card_voice_mic;
+
+    let card_notifications = hit(
+        "уведомления всплывающие окна звук нового сообщения напоминать днях рождения день рождения панель непрочитанных",
+    );
+    let p3 = card_notifications;
+
+    let card_devices_this = hit("это устройство текущее онлайн не в сети windows");
+    let card_devices_other = hit("другие устройства активные сеансы сессии выйти на всех обновить");
+    let card_devices_mobile = hit("мобильное приложение 1с-коннект qr-код qr код авторизация скачать");
+    let p4 = hit("устройства активные сеансы qr-код")
+        || card_devices_this
+        || card_devices_other
+        || card_devices_mobile;
+
+    let card_storage_auto = hit(
+        "автоматическая загрузка файлов максимальный размер мб любой в линиях в заявках в личных чатах в группах",
+    );
+    let card_storage_path = hit("путь для сохранения файлов папка загрузок выбрать по умолчанию открыть downloads");
+    let card_storage_cache = hit("кэш медиафайлов очистить кэш занято на диске аватары превью буфер обмена");
+    let p5 = hit("память и данные загрузка хранение файлов")
+        || card_storage_auto
+        || card_storage_path
+        || card_storage_cache;
+
+    let card_remote_code = hit("удаленный доступ по коду пароль");
+    let card_remote_auth = hit("удаленный доступ авторизованных пользователей переподключение двухфакторная");
+    let card_remote_status = hit("состояние компонентов служба удаленного доступа");
+    let p6 = hit("удаленный доступ параметры компоненты rda")
+        || card_remote_code
+        || card_remote_auth
+        || card_remote_status;
+
+    SettingsSearchMatch {
+        active: true,
+        page_visible: [p0, p1, p2, p3, p4, p5, p6],
+        card_appearance,
+        card_general_main,
+        card_auto_away,
+        card_connection,
+        card_about,
+        card_voice_speaker,
+        card_voice_mic,
+        card_notifications,
+        card_devices_this,
+        card_devices_other,
+        card_devices_mobile,
+        card_storage_auto,
+        card_storage_path,
+        card_storage_cache,
+        card_remote_code,
+        card_remote_auth,
+        card_remote_status,
+    }
 }
 
 pub const AUTO_AWAY_OPTIONS: &[(i32, &str)] = &[
@@ -184,22 +396,16 @@ pub struct UiSettings {
     pub start_minimized: bool,
     #[serde(default = "default_auto_away_minutes")]
     pub auto_away_minutes: i32,
-    #[serde(default = "default_true")]
-    pub spellcheck: bool,
-    #[serde(default = "default_true")]
-    pub send_reports: bool,
+    #[serde(default)]
+    pub away_on_screen_lock: bool,
     #[serde(default = "default_true", alias = "enable_logging")]
     pub logging_enabled: bool,
-    #[serde(default)]
-    pub keep_user_in_clients: bool,
+    #[serde(default = "default_clients_period_days")]
+    pub clients_period_days: u32,
     #[serde(default = "default_true")]
     pub popup_notifications: bool,
-    #[serde(default = "default_true")]
-    pub unread_panel: bool,
-    #[serde(default)]
-    pub notify_during_ra: bool,
-    #[serde(default = "default_true")]
-    pub notify_birthdays: bool,
+    #[serde(default = "default_birthday_notify_days")]
+    pub birthday_notify_days: u32,
     #[serde(default)]
     pub downloads_custom_mode: bool,
     #[serde(default)]
@@ -214,10 +420,6 @@ pub struct UiSettings {
     pub auto_download_personal: bool,
     #[serde(default = "default_true", alias = "auto_dl_groups")]
     pub auto_download_group: bool,
-    #[serde(default = "default_language")]
-    pub language: String,
-    #[serde(default = "default_ticket_col_flags")]
-    pub show_ticket_col_flags: u32,
 }
 
 impl Default for UiSettings {
@@ -233,14 +435,11 @@ impl Default for UiSettings {
             autostart_with_os: false,
             start_minimized: false,
             auto_away_minutes: -1,
-            spellcheck: true,
-            send_reports: true,
+            away_on_screen_lock: false,
             logging_enabled: true,
-            keep_user_in_clients: false,
+            clients_period_days: default_clients_period_days(),
             popup_notifications: true,
-            unread_panel: true,
-            notify_during_ra: false,
-            notify_birthdays: true,
+            birthday_notify_days: default_birthday_notify_days(),
             downloads_custom_mode: false,
             downloads_dir: String::new(),
             auto_download_max_mb: 1,
@@ -248,8 +447,6 @@ impl Default for UiSettings {
             auto_download_ticket: true,
             auto_download_personal: true,
             auto_download_group: true,
-            language: default_language(),
-            show_ticket_col_flags: default_ticket_col_flags(),
         }
     }
 }
@@ -623,5 +820,50 @@ mod tests {
             assert_eq!(auto_download_index_to_max_mb(idx as i32), *mb);
         }
         assert_eq!(auto_download_max_mb_to_index(999), 1);
+
+        // Wave 3 fields, unknown legacy fields tolerance, dropdowns, and search matcher
+        let with_legacy_orphans = r#"{
+            "spellcheck": false,
+            "send_reports": false,
+            "keep_user_in_clients": true,
+            "unread_panel": false,
+            "notify_during_ra": true,
+            "notify_birthdays": false,
+            "language": "Русский",
+            "show_ticket_col_flags": 255,
+            "away_on_screen_lock": true,
+            "clients_period_days": 90,
+            "birthday_notify_days": 30
+        }"#;
+        let w3: UiSettings = serde_json::from_str(with_legacy_orphans).unwrap();
+        assert!(w3.away_on_screen_lock);
+        assert_eq!(w3.clients_period_days, 90);
+        assert_eq!(w3.birthday_notify_days, 30);
+        let serialized = serde_json::to_string(&w3).unwrap();
+        assert!(!serialized.contains("spellcheck"));
+        assert!(!serialized.contains("show_ticket_col_flags"));
+
+        for (idx, (days, _)) in CLIENTS_PERIOD_OPTIONS.iter().enumerate() {
+            assert_eq!(clients_period_to_index(*days), idx as i32);
+            assert_eq!(clients_period_index_to_days(idx as i32), *days);
+        }
+        for (idx, (days, _)) in BIRTHDAY_NOTIFY_OPTIONS.iter().enumerate() {
+            assert_eq!(birthday_notify_to_index(*days), idx as i32);
+            assert_eq!(birthday_notify_index_to_days(idx as i32), *days);
+        }
+
+        let m_empty = match_settings_search("   ", true);
+        assert!(!m_empty.active);
+        assert_eq!(m_empty.page_visible, [true; 7]);
+
+        let m_cache = match_settings_search("КЭШ", true);
+        assert!(m_cache.active);
+        assert_eq!(m_cache.first_visible_page(), Some(5));
+        assert!(m_cache.card_storage_cache);
+        assert!(!m_cache.card_storage_auto);
+
+        let m_none = match_settings_search("несуществующий_пункт_xyz", true);
+        assert!(m_none.active);
+        assert!(!m_none.any_visible());
     }
 }

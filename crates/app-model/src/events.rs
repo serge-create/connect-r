@@ -42,6 +42,7 @@ pub enum AppEvent {
         current: Option<ActiveSessionItem>,
         others: Vec<ActiveSessionItem>,
         error: Option<String>,
+        from_cache: bool,
     },
     LoginQrUpdated {
         loading: bool,
@@ -56,6 +57,7 @@ pub enum AppEvent {
     ClientLinesUpdated {
         lines: Vec<ClientLineVm>,
         selected_line_name: String,
+        has_provided_lines: bool,
     },
     ChatUpdated {
         chat: ChatListItem,
@@ -69,6 +71,7 @@ pub enum AppEvent {
         avatar_letter: String,
         avatar_color_idx: i32,
         is_group: bool,
+        notifications_enabled: bool,
         presence: PresenceKind,
         typing_text: String,
     },

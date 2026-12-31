@@ -11,7 +11,7 @@ use crate::models::{
     SessionState,
 };
 use crate::xmpp::{
-    encode_pin_message, encode_presence, encode_reaction_add, encode_reaction_remove,
+    encode_pin_message, encode_presence_with_auto, encode_reaction_add, encode_reaction_remove,
     encode_replica_conference_edit, encode_replica_conference_remove, encode_replica_line_edit,
     encode_replica_line_remove, encode_replica_p2p_edit, encode_replica_p2p_remove,
     encode_unpin_message, XmppCommand,
@@ -462,8 +462,16 @@ impl ConnectService {
     }
 
     pub fn set_own_presence(&self, status: i32) -> Result<(), ConnectError> {
+        self.set_own_presence_with_auto(status, false)
+    }
+
+    pub fn set_own_presence_with_auto(
+        &self,
+        status: i32,
+        is_auto: bool,
+    ) -> Result<(), ConnectError> {
         let stanza_id = Uuid::new_v4().to_string();
-        let xml = encode_presence(&stanza_id, status, APP_VERSION);
+        let xml = encode_presence_with_auto(&stanza_id, status, APP_VERSION, is_auto);
         self.send_xmpp_command(XmppCommand::SendStanza {
             xml,
             stanza_id: Some(stanza_id),

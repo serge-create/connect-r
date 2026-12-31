@@ -21,4 +21,5 @@ rodio.workspace = true
 roxmltree.workspace = true
 
 [dev-dependencies]
+connect-core = { path = "../connect-core", features = ["test-utils"] }
 tempfile.workspace = true

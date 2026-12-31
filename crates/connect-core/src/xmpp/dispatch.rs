@@ -5,8 +5,23 @@ use crate::service::ConnectService;
 
 use super::{ParsedMessage, RealtimeEvent, SessionCloseReason, XmppConfig};
 
+/// Returns `true` iff `from` is a trusted server/self origin for session control
+/// stanzas (`kill/*`, `need_logout`): empty, `config.domain`, or `config.bare_jid()`
+/// (with or without a `/resource` suffix such as `/desktop-...` or `/server`).
+pub(crate) fn is_trusted_control_from(config: &XmppConfig, from: &str) -> bool {
+    let trimmed = from.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if !config.domain.is_empty() && trimmed.eq_ignore_ascii_case(&config.domain) {
+        return true;
+    }
+    let bare = trimmed.split('/').next().unwrap_or("").trim();
+    !bare.is_empty() && bare.eq_ignore_ascii_case(&config.bare_jid())
+}
+
 /// Returns `true` if the XMPP loop must stop permanently.
-pub(super) fn dispatch_message(
+pub(crate) fn dispatch_message(
     config: &XmppConfig,
     service: &ConnectService,
     events: &UnboundedSender<RealtimeEvent>,
@@ -17,12 +32,29 @@ pub(super) fn dispatch_message(
 
     match (ext_type, ext_subtype) {
         ("p2pchat", "need_logout") | ("kill", "need_logout") | ("kill", "session") => {
+            if !is_trusted_control_from(config, &msg.from) {
+                warn!(
+                    from = %msg.from,
+                    ext_type,
+                    ext_subtype,
+                    "Ignoring untrusted XMPP session-control stanza"
+                );
+                return false;
+            }
+            let _ = service.clear_local_session_and_cache();
             let _ = events.send(RealtimeEvent::SessionClosed {
                 reason: SessionCloseReason::NeedLogout,
             });
             return true;
         }
         ("kill", "token") => {
+            if !is_trusted_control_from(config, &msg.from) {
+                warn!(
+                    from = %msg.from,
+                    "Ignoring untrusted XMPP kill/token stanza"
+                );
+                return false;
+            }
             let killed_token = msg.field("token").unwrap_or("").trim().to_string();
             let own_token = service
                 .load_saved_session()
@@ -31,6 +63,7 @@ pub(super) fn dispatch_message(
                 .map(|s| s.token)
                 .unwrap_or_default();
             if killed_token.is_empty() || (!own_token.is_empty() && killed_token == own_token) {
+                let _ = service.clear_local_session_and_cache();
                 let _ = events.send(RealtimeEvent::SessionClosed {
                     reason: SessionCloseReason::NeedLogout,
                 });
@@ -41,7 +74,7 @@ pub(super) fn dispatch_message(
             });
         }
         ("replica", "p2pchat") => {
-            match service.handle_incoming_p2p_replica(&config.agent_id, msg) {
+            match service.handle_incoming_p2p_replica(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message))) => {
                     let _ = events.send(RealtimeEvent::Message {
                         chat_key,
@@ -53,7 +86,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("replica", "p2pchatecho") if msg.msg_type != "error" => {
-            match service.handle_incoming_p2p_echo(&config.agent_id, msg) {
+            match service.handle_incoming_p2p_echo(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message_id))) => {
                     let _ = events.send(RealtimeEvent::MessageEcho {
                         chat_key,
@@ -65,7 +98,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("p2pchat", "replica_edit") if msg.msg_type != "error" => {
-            match service.handle_incoming_p2p_edit(&config.agent_id, msg) {
+            match service.handle_incoming_p2p_edit(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message_id, text))) => {
                     let _ = events.send(RealtimeEvent::MessageUpdated {
                         chat_key,
@@ -78,7 +111,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("p2pchat", "replica_remove") if msg.msg_type != "error" => {
-            match service.handle_incoming_p2p_remove(&config.agent_id, msg) {
+            match service.handle_incoming_p2p_remove(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message_id))) => {
                     let _ = events.send(RealtimeEvent::MessageRemoved {
                         chat_key,
@@ -90,7 +123,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("read", "p2pchat") => {
-            match service.handle_incoming_read_p2p(&config.agent_id, msg) {
+            match service.handle_incoming_read_p2p(&config.agent_id, &config.domain, msg) {
                 Ok(Some(ev)) => {
                     let _ = events.send(ev);
                 }
@@ -121,7 +154,7 @@ pub(super) fn dispatch_message(
             });
         }
         ("replica", "conference") => {
-            match service.handle_incoming_conference_replica(&config.agent_id, msg) {
+            match service.handle_incoming_conference_replica(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message))) => {
                     let _ = events.send(RealtimeEvent::Message {
                         chat_key,
@@ -133,7 +166,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("conference", "replica_edit") if msg.msg_type != "error" => {
-            match service.handle_incoming_conference_edit(&config.agent_id, msg) {
+            match service.handle_incoming_conference_edit(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message_id, text))) => {
                     let _ = events.send(RealtimeEvent::MessageUpdated {
                         chat_key,
@@ -146,7 +179,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("conference", "replica_remove") if msg.msg_type != "error" => {
-            match service.handle_incoming_conference_remove(&config.agent_id, msg) {
+            match service.handle_incoming_conference_remove(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message_id))) => {
                     let _ = events.send(RealtimeEvent::MessageRemoved {
                         chat_key,
@@ -158,7 +191,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("conference", "read") => {
-            match service.handle_incoming_conference_read(&config.agent_id, msg) {
+            match service.handle_incoming_conference_read(&config.agent_id, &config.domain, msg) {
                 Ok(Some(ev)) => {
                     let _ = events.send(ev);
                 }
@@ -166,8 +199,24 @@ pub(super) fn dispatch_message(
                 Err(e) => warn!(error = %e, "Failed to handle conference read receipt"),
             }
         }
+        ("conference", "set_options") if msg.msg_type != "error" => {
+            match service.handle_incoming_conference_set_options(
+                &config.agent_id,
+                &config.domain,
+                msg,
+            ) {
+                Ok(Some((chat_key, notifications_enabled))) => {
+                    let _ = events.send(RealtimeEvent::ConferenceNotificationsChanged {
+                        chat_key,
+                        notifications_enabled,
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => warn!(error = %e, "Failed to handle conference set_options"),
+            }
+        }
         ("replica", "userchat") => {
-            match service.handle_incoming_line_replica(&config.agent_id, msg) {
+            match service.handle_incoming_line_replica(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message))) => {
                     let _ = events.send(RealtimeEvent::Message {
                         chat_key,
@@ -179,7 +228,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("service", "replica_edit") if msg.msg_type != "error" => {
-            match service.handle_incoming_line_edit(&config.agent_id, msg) {
+            match service.handle_incoming_line_edit(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message_id, text))) => {
                     let _ = events.send(RealtimeEvent::MessageUpdated {
                         chat_key,
@@ -192,7 +241,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("service", "replica_remove") if msg.msg_type != "error" => {
-            match service.handle_incoming_line_remove(&config.agent_id, msg) {
+            match service.handle_incoming_line_remove(&config.agent_id, &config.domain, msg) {
                 Ok(Some((chat_key, message_id))) => {
                     let _ = events.send(RealtimeEvent::MessageRemoved {
                         chat_key,
@@ -204,7 +253,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("read", "service") => {
-            match service.handle_incoming_line_read(&config.agent_id, msg) {
+            match service.handle_incoming_line_read(&config.agent_id, &config.domain, msg) {
                 Ok(Some(ev)) => {
                     let _ = events.send(ev);
                 }
@@ -213,7 +262,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("pinning", "pin_message") if msg.msg_type != "error" => {
-            match service.handle_incoming_pin_change(&config.agent_id, msg, true) {
+            match service.handle_incoming_pin_change(&config.agent_id, &config.domain, msg, true) {
                 Ok(Some((chat_key, message_id))) => {
                     let _ = events.send(RealtimeEvent::PinChanged {
                         chat_key,
@@ -226,7 +275,7 @@ pub(super) fn dispatch_message(
             }
         }
         ("pinning", "unpin_message") if msg.msg_type != "error" => {
-            match service.handle_incoming_pin_change(&config.agent_id, msg, false) {
+            match service.handle_incoming_pin_change(&config.agent_id, &config.domain, msg, false) {
                 Ok(Some((chat_key, message_id))) => {
                     let _ = events.send(RealtimeEvent::PinChanged {
                         chat_key,
@@ -239,7 +288,12 @@ pub(super) fn dispatch_message(
             }
         }
         ("reaction", "add") if msg.msg_type != "error" => {
-            match service.handle_incoming_reaction_change(&config.agent_id, msg, true) {
+            match service.handle_incoming_reaction_change(
+                &config.agent_id,
+                &config.domain,
+                msg,
+                true,
+            ) {
                 Ok(Some((chat_key, message_id))) => {
                     let _ = events.send(RealtimeEvent::ReactionChanged {
                         chat_key,
@@ -251,7 +305,12 @@ pub(super) fn dispatch_message(
             }
         }
         ("reaction", "remove") if msg.msg_type != "error" => {
-            match service.handle_incoming_reaction_change(&config.agent_id, msg, false) {
+            match service.handle_incoming_reaction_change(
+                &config.agent_id,
+                &config.domain,
+                msg,
+                false,
+            ) {
                 Ok(Some((chat_key, message_id))) => {
                     let _ = events.send(RealtimeEvent::ReactionChanged {
                         chat_key,

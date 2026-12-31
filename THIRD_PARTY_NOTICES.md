@@ -19,7 +19,7 @@ This project links against or embeds the following open-source libraries (exact 
 | --- | --- | --- | --- |
 | **[Slint](https://slint.dev/)** (`slint`, `slint-build`) | 1.19.1 | `GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0` *(used under `GPL-3.0-only`)* | Native declarative GUI toolkit, software (`softbuffer`) and OpenGL (`femtovg`) renderers |
 | **[SQLite3MultipleCiphers](https://github.com/utelle/SQLite3MultipleCiphers)** (`sqlite3mc-src`) | 2.x (crate `208`) | `MIT` (SQLite amalgamation: Public Domain) | Static C bridge for read-only import of encrypted legacy desktop session files |
-| **[SQLite](https://www.sqlite.org/)** (`rusqlite` / `libsqlite3-sys` bundled) | 0.33 | `MIT` (SQLite: Public Domain) | Local WAL message, chat, and ticket cache |
+| **[SQLite](https://www.sqlite.org/)** (`rusqlite` / `libsqlite3-sys` bundled) | 0.37 | `MIT` (SQLite: Public Domain) | Local WAL message, chat, and ticket cache |
 | **[Tokio](https://tokio.rs/)** (`tokio`) | 1.43 | `MIT` | Asynchronous I/O runtime |
 | **[reqwest](https://github.com/seanmonstar/reqwest)** + **[rustls](https://github.com/rustls/rustls)** | 0.12 | `MIT OR Apache-2.0` | HTTPS REST & FSApi client with native OS root certificates |
 | **[tokio-tungstenite](https://github.com/snapview/tokio-tungstenite)** | 0.26 | `MIT` | XMPP over WebSocket (RFC 7395) transport |

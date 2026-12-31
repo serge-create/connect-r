@@ -1,10 +1,14 @@
 use std::collections::HashMap;
 
+use uuid::Uuid;
+
 use crate::error::ConnectError;
 use crate::models::{
-    extract_raw_message, parse_buhphone_message_xml, ChatKind, ChatMessage, ChatSummary,
-    MessageReaction, MessageResponseV2, QueryDirection, SessionState, SupportLineSummary,
+    extract_raw_message, normalize_birthday_opt, parse_buhphone_message_xml, ChatKind,
+    ChatMessage, ChatSummary, MessageReaction, MessageResponseV2, QueryDirection, SessionState,
+    SupportLineSummary,
 };
+use crate::xmpp::{encode_conference_set_options_full, XmppCommand};
 
 use super::{non_empty_opt, strip_legacy_forward_comment, ConnectService};
 
@@ -23,9 +27,10 @@ impl ConnectService {
             .fetch_contacts(&session.rest_url, &session.token)
             .await?;
 
+        let period = self.clients_period_days() as i32;
         let lines_result = self
             .api
-            .fetch_support_lines(&session.rest_url, &session.token, 30)
+            .fetch_support_lines(&session.rest_url, &session.token, period)
             .await;
 
         let lines_opt = lines_result.ok();
@@ -34,7 +39,8 @@ impl ConnectService {
         let session_xmpp_domain = session.xmpp_domain.clone();
 
         self.with_store_blocking(move |store| {
-            let mut agents_with_avatars: Vec<(String, String, Option<String>)> = Vec::new();
+            let mut agents_with_meta: Vec<(String, String, Option<String>, Option<String>)> =
+                Vec::new();
             let mut agents_map: HashMap<String, String> =
                 store.load_agents_map().unwrap_or_default();
             if !session_agent_id.is_empty() && !session_user_display_name.is_empty() {
@@ -50,10 +56,11 @@ impl ConnectService {
                     .avatar_small_url
                     .clone()
                     .or_else(|| item.agent.avatar_url.clone());
+                let birthday = normalize_birthday_opt(&item.agent.birthday);
                 if !item.agent.id.is_empty() && !name.is_empty() {
                     agents_map.insert(item.agent.id.clone(), name.clone());
                 }
-                agents_with_avatars.push((item.agent.id.clone(), name, avatar));
+                agents_with_meta.push((item.agent.id.clone(), name, avatar, birthday));
             }
             for item in &contacts.business_contacts {
                 let name = item.agent.display_name();
@@ -62,10 +69,11 @@ impl ConnectService {
                     .avatar_small_url
                     .clone()
                     .or_else(|| item.agent.avatar_url.clone());
+                let birthday = normalize_birthday_opt(&item.agent.birthday);
                 if !item.agent.id.is_empty() && !name.is_empty() {
                     agents_map.insert(item.agent.id.clone(), name.clone());
                 }
-                agents_with_avatars.push((item.agent.id.clone(), name, avatar));
+                agents_with_meta.push((item.agent.id.clone(), name, avatar, birthday));
             }
             if let Some(ref lines) = lines_opt {
                 for prov in &lines.provided {
@@ -76,10 +84,11 @@ impl ConnectService {
                             .avatar_small_url
                             .clone()
                             .or_else(|| client.agent.avatar_url.clone());
+                        let birthday = normalize_birthday_opt(&client.agent.birthday);
                         if !client.agent.id.is_empty() && !cname.is_empty() {
                             agents_map.insert(client.agent.id.clone(), cname.clone());
                         }
-                        agents_with_avatars.push((client.agent.id.clone(), cname, avatar));
+                        agents_with_meta.push((client.agent.id.clone(), cname, avatar, birthday));
                     }
                 }
             }
@@ -95,6 +104,7 @@ impl ConnectService {
                     &session_user_display_name,
                     &agents_map,
                 );
+                let birthday = normalize_birthday_opt(&item.agent.birthday);
                 chats.push(ChatSummary {
                     chat_key: format!("p2p:{}", item.agent.id),
                     kind: ChatKind::P2P,
@@ -122,6 +132,8 @@ impl ConnectService {
                     unread_count: item.unread_count,
                     pinned_position: item.pinned_position,
                     xmpp_domain: non_empty_opt(&item.agent.xmpp_domain),
+                    notifications_enabled: true,
+                    birthday,
                 });
             }
 
@@ -133,6 +145,7 @@ impl ConnectService {
                     &session_user_display_name,
                     &agents_map,
                 );
+                let birthday = normalize_birthday_opt(&item.agent.birthday);
                 chats.push(ChatSummary {
                     chat_key: format!("business:{}", item.agent.id),
                     kind: ChatKind::BusinessContact,
@@ -156,6 +169,8 @@ impl ConnectService {
                     unread_count: item.unread_count,
                     pinned_position: item.pinned_position,
                     xmpp_domain: non_empty_opt(&item.agent.xmpp_domain),
+                    notifications_enabled: true,
+                    birthday,
                 });
             }
 
@@ -194,6 +209,8 @@ impl ConnectService {
                     unread_count: conf.unread_count,
                     pinned_position: conf.pinned_position,
                     xmpp_domain: non_empty_opt(&conf.xmpp_domain),
+                    notifications_enabled: conf.notifications_enabled,
+                    birthday: None,
                 });
             }
 
@@ -242,6 +259,8 @@ impl ConnectService {
                         unread_count: rec.unread_count,
                         pinned_position: rec.pinned_position,
                         xmpp_domain: non_empty_opt(&session_xmpp_domain),
+                        notifications_enabled: true,
+                        birthday: None,
                     });
                 }
 
@@ -266,6 +285,7 @@ impl ConnectService {
                     }
                     for client in prov.users {
                         let cname = client.agent.display_name();
+                        let birthday = normalize_birthday_opt(&client.agent.birthday);
                         let lm = extract_last_message_meta(
                             client.last_message.as_ref(),
                             &session_agent_id,
@@ -295,17 +315,92 @@ impl ConnectService {
                             unread_count: client.unread_count,
                             pinned_position: client.pinned_position,
                             xmpp_domain: non_empty_opt(&client.agent.xmpp_domain),
+                            notifications_enabled: true,
+                            birthday,
                         });
                     }
                 }
             }
 
-            store.upsert_agents_with_avatars(&agents_with_avatars)?;
+            store.upsert_agents_with_meta(&agents_with_meta)?;
             store.upsert_support_lines(&support_lines)?;
             store.upsert_chats(&chats)?;
             store.load_chats()
         })
         .await
+    }
+
+    /// Toggles per-conference notifications via `PATCH v2/conference/?id=<id>`,
+    /// persists the new state in SQLite, and broadcasts XMPP `conference/set_options`
+    /// when XMPP is connected so other logged-in devices sync immediately.
+    pub async fn set_conference_notifications(
+        &self,
+        conference_id_or_key: &str,
+        enabled: bool,
+    ) -> Result<bool, ConnectError> {
+        let trimmed = conference_id_or_key.trim();
+        let conf_id = trimmed.strip_prefix("conf:").unwrap_or(trimmed).to_string();
+        if conf_id.is_empty() {
+            return Err(ConnectError::InvalidServerUrl(
+                "пустой идентификатор конференции".to_string(),
+            ));
+        }
+        let conf_id_c = conf_id.clone();
+        let opts = self
+            .with_reauth(|session| {
+                let id_req = conf_id_c.clone();
+                async move {
+                    self.api
+                        .patch_conference_notifications(
+                            &session.rest_url,
+                            &session.token,
+                            &id_req,
+                            enabled,
+                        )
+                        .await
+                }
+            })
+            .await?;
+        let effective = opts.notifications_enabled;
+
+        let chat_key = format!("conf:{conf_id}");
+        let chat_key_c = chat_key.clone();
+        let chat_xmpp_domain = self
+            .with_store_blocking(move |store| {
+                store.update_chat_notifications_enabled(&chat_key_c, effective)?;
+                let domain = store
+                    .load_chats()?
+                    .into_iter()
+                    .find(|c| c.chat_key == chat_key_c)
+                    .and_then(|c| c.xmpp_domain);
+                Ok(domain)
+            })
+            .await?;
+
+        if let Ok(Some(session)) = self.load_saved_session() {
+            let domain = chat_xmpp_domain
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(session.xmpp_domain.trim());
+            if !domain.is_empty() && !session.agent_id.trim().is_empty() {
+                let conf_jid = format!("{conf_id}@conference.{domain}");
+                let stanza_id = Uuid::new_v4().to_string();
+                let xml = encode_conference_set_options_full(
+                    &conf_jid,
+                    &stanza_id,
+                    &session.agent_id,
+                    &conf_id,
+                    &opts,
+                );
+                let _ = self.send_xmpp_command(XmppCommand::SendStanza {
+                    xml,
+                    stanza_id: Some(stanza_id),
+                    ack_tx: None,
+                });
+            }
+        }
+        Ok(effective)
     }
 
     pub async fn sync_chat_history(

@@ -2,7 +2,7 @@ use crate::error::ConnectError;
 
 use super::LocalStore;
 
-const CURRENT_SCHEMA_VERSION: i32 = 7;
+const CURRENT_SCHEMA_VERSION: i32 = 8;
 
 impl LocalStore {
     pub(super) fn init_schema(&self) -> Result<(), ConnectError> {
@@ -46,13 +46,16 @@ impl LocalStore {
                     user_phone TEXT NOT NULL DEFAULT '',
                     user_birthday TEXT NOT NULL DEFAULT '',
                     organization_name TEXT NOT NULL DEFAULT '',
-                    user_avatar_url TEXT
+                    user_avatar_url TEXT,
+                    session_endpoints_json TEXT NOT NULL DEFAULT '[]',
+                    active_sessions_json TEXT NOT NULL DEFAULT '[]'
                 );
 
                 CREATE TABLE IF NOT EXISTS agents (
                     id TEXT PRIMARY KEY,
                     display_name TEXT NOT NULL,
-                    avatar_url TEXT
+                    avatar_url TEXT,
+                    birthday TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS support_lines (
@@ -85,7 +88,9 @@ impl LocalStore {
                     member_count INTEGER,
                     unread_count INTEGER NOT NULL DEFAULT 0,
                     pinned_position INTEGER,
-                    xmpp_domain TEXT
+                    xmpp_domain TEXT,
+                    notifications_enabled INTEGER NOT NULL DEFAULT 1,
+                    birthday TEXT
                 );
 
                 CREATE TABLE IF NOT EXISTS messages (
@@ -343,6 +348,23 @@ impl LocalStore {
             "sort_order",
             "sort_order INTEGER NOT NULL DEFAULT 0",
         )?;
+        self.ensure_column(
+            "session",
+            "session_endpoints_json",
+            "session_endpoints_json TEXT NOT NULL DEFAULT '[]'",
+        )?;
+        self.ensure_column(
+            "session",
+            "active_sessions_json",
+            "active_sessions_json TEXT NOT NULL DEFAULT '[]'",
+        )?;
+        self.ensure_column("agents", "birthday", "birthday TEXT")?;
+        self.ensure_column(
+            "chats",
+            "notifications_enabled",
+            "notifications_enabled INTEGER NOT NULL DEFAULT 1",
+        )?;
+        self.ensure_column("chats", "birthday", "birthday TEXT")?;
         self.ensure_ticket_files_composite_pk()?;
         self.conn
             .pragma_update(None, "user_version", CURRENT_SCHEMA_VERSION)
