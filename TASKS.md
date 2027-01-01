@@ -103,8 +103,12 @@
 - [ ] **P3.4** Прочие платформенные функции:
   - глобальные хоткеи;
   - локализация интерфейса RU/EN (сейчас переключатель на `login_screen.slint` не меняет строки);
-  - проверка обновлений / автообновление (кнопка в `settings_screen.slint` не подключена);
   - редкие экраны авторизации (`AnotherSession`, `SessionEnd`, `SessionLimit`, `OldVersion`).
+- [ ] **P3.5** Система обновлений (GitHub Releases):
+  - проверка новой версии по `GET https://api.github.com/repos/serge-create/connect-r/releases/latest` (сравнение SemVer `tag_name` с `CARGO_PKG_VERSION`, периодическая автопроверка с лимитом частоты и ручная кнопка в «О приложении» `settings_screen.slint`);
+  - уведомление о доступном обновлении (ссылка на Release Notes / список изменений из ответа API и опция «Пропустить версию»);
+  - безопасная загрузка установщика `connect-r-<ver>-win64-setup.exe` во временный каталог (`.part` + проверка `SHA-256` из `digest` в ответе GitHub API; в перспективе — проверка Authenticode или Ed25519-подписи), запуск установщика поверх текущей версии (`AppId` и `CloseApplications=yes` в `packaging/connect-r.iss` уже настроены) и корректное завершение текущего процесса;
+  - обработка ошибок сети/rate-limit GitHub API, поддержка `--demo` (мок-ответ) и юнит-тесты парсинга SemVer / проверки хэша.
 
 ---
 
