@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+## [0.1.0] - 2027-01-01
+
 ### Добавлено
 - **Ядро `connect-core` (`crates/connect-core`):**
   - Полная авторизация по протоколу 1С-Коннект Desktop 5.5.6 (`v1/connect/`, `v1/auth/login/` с MD5, `v1/auth/session/`, `v1/auth/logout/`), обработка кодов `401`/`403`/`405`/`429`.
@@ -43,4 +45,8 @@
 
 ### Известные ограничения (до v1.0)
 - Прокси-настройки Windows (WinHTTP/PAC) и прокси для XMPP WebSocket ещё не реализованы (`P3.2`).
+- Сборки Windows пока без цифровой подписи Authenticode (SmartScreen может показать предупреждение при первом запуске).
 - Часть второстепенных экранов/действий (управление группами, закрепление чатов, серверный поиск, обращения NSS, OIDC/Kerberos, RDA, VoIP) находится в бэклоге `TASKS.md` (`P1`–`P4`).
+
+[Unreleased]: https://github.com/serge-create/connect-r/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/serge-create/connect-r/releases/tag/v0.1.0
