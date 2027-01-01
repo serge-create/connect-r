@@ -1,9 +1,51 @@
 # Коннект-Р — нативный клиент 1С-Коннект Desktop на Rust + Slint
 
-**Коннект-Р** (`connect-r.exe`) — независимый неофициальный быстрый и лёгкий десктопный клиент для 1С-Коннект (совместим с серверным протоколом 1С-Коннект Desktop 5.5.6), написанный на чистом **Rust + Slint 1.19.1** без Java/JVM, Electron и WebView в рантайме.
+[![CI](https://github.com/serge-create/connect-r/actions/workflows/ci.yml/badge.svg)](https://github.com/serge-create/connect-r/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/serge-create/connect-r?display_name=tag&label=release)](https://github.com/serge-create/connect-r/releases/latest)
+[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+[![Platform: Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D6.svg)](https://github.com/serge-create/connect-r/releases/latest)
+
+**Коннект-Р** (`connect-r.exe`) — независимый неофициальный быстрый и лёгкий десктопный клиент для 1С-Коннект (совместим с серверным протоколом 1С-Коннект Desktop 5.5.6), написанный на чистом **Rust + Slint 1.19.1** без Java/JVM, Electron и WebView в рантайме (~22–29 МБ Private RAM и 0% CPU в простое).
+
+> **English summary:** **Connect-R** (`connect-r.exe`) is an unofficial, lightweight native Windows desktop client for 1C-Connect built with pure **Rust + Slint 1.19.1** — no JVM, Electron, or WebView at runtime (~22–29 MB Private RAM, 0% idle CPU). Licensed under **GPL-3.0-only**; not affiliated with 1C or Buhphone LLC.
+
+<p align="center">
+  <img src="docs/media/demo-overview.gif" alt="Коннект-Р: демонстрация чатов, заявок Service Desk и тем оформления (--demo)" width="960" />
+</p>
+
+| Чаты — тёмная тема | Чаты — светлая тема (зелёная схема) |
+| --- | --- |
+| ![Чаты в тёмной теме (--demo)](docs/media/chat-dark.png) | ![Чаты в светлой теме с зелёной схемой (--demo)](docs/media/chat-light.png) |
+| **Заявки Service Desk — карточка (тёмная тема)** | **Очередь заявок — светлая тема (синяя схема)** |
+| ![Карточка заявки Service Desk в тёмной теме (--demo)](docs/media/tickets-dark.png) | ![Очередь заявок Service Desk в светлой теме (--demo)](docs/media/tickets-light.png) |
+
+*Скриншоты и GIF сняты в автономном режиме `--demo`. Поддерживаются тёмная, светлая (4 акцентные схемы: `green`, `red`, `blue`, `gray`) и системная темы.*
+
+## Скачать и попробовать (v0.1.0 beta)
+
+Готовые сборки для **Windows 10 / 11 (x64)** — статический CRT, установка Visual C++ Redistributable не требуется:
+
+- **[Скачать установщик `connect-r-0.1.0-win64-setup.exe` (~12 МБ)](https://github.com/serge-create/connect-r/releases/download/v0.1.0/connect-r-0.1.0-win64-setup.exe)** — *рекомендуется*; per-user установка в `%LOCALAPPDATA%\Programs\ConnectR` без прав администратора.
+- **[Скачать portable `connect-r-0.1.0-win64-portable.zip` (~14,6 МБ)](https://github.com/serge-create/connect-r/releases/download/v0.1.0/connect-r-0.1.0-win64-portable.zip)** — распаковать и запустить `connect-r.exe` без установки.
+- **[Страница релиза Releases v0.1.0](https://github.com/serge-create/connect-r/releases/tag/v0.1.0)** — контрольные суммы `SHA-256` и список изменений.
+
+> **SmartScreen:** сборки пока не подписаны сертификатом Authenticode — при первом запуске Windows может показать предупреждение («Подробнее» → «Выполнить в любом случае»).  
+> **Попробовать без учётной записи:** запустите `connect-r.exe --demo` (встроенный локальный мок-сервер, без выхода в сеть).
+
+## Статус функций (v0.1.0 beta)
+
+| Уже работает | В плане ([TASKS.md](TASKS.md)) |
+| --- | --- |
+| - **Чаты и присутствие:** личные (P2P), конференции, линии поддержки и деловые контакты (REST + XMPP over WebSocket в реальном времени), индикатор «печатает…», статусы присутствия | - **Звонки и видео:** голосовые звонки и аудиоконференции (VoIP / SIP + WebRTC); видеозвонок VCS в браузере (`P1.1`) |
+| - **Сообщения:** реакции, ответы, пересылка, редактирование и удаление, закреплённые сообщения, поиск по загруженной истории | - **Удалённый доступ:** RDA и «Доступ по коду» (`P4.1`) |
+| - **Файлы и медиа (FSApi):** загрузка и потоковое скачивание, превью изображений, воспроизведение аудио, Drag&Drop, вставка из буфера | - **Прокси:** системный прокси Windows (WinHTTP/PAC) и прокси для XMPP (`P3.2`; сейчас `HTTP_PROXY`/`HTTPS_PROXY` работают для REST) |
+| - **Service Desk (Заявки):** очереди, фильтры, карточка и редактирование, создание новых заявок, комментарии, файлы, переход в клиентский чат | - **Корпоративный вход и обновления:** OIDC / SPNEGO Kerberos (`P3.3`), автообновление из GitHub Releases (`P3.5`) |
+| - **Интерфейс и Windows:** тёмная/светлая темы (4 схемы), программный рендерер (~22–29 МБ RAM, 0% CPU в простое) и опциональный GPU (`femtovg`), системный трей, Toast-уведомления, автозапуск, Windows Credential Manager (`keyring`), импорт сессии оригинала, диагностика хостов, активные устройства и QR-вход | - **Прочее:** закрепление чатов (`P1.2`), расширенный статус (`P1.6`), фильтры контактов/клиентов (`P1.3`), управление конференциями (`P2.3`), серверный поиск (`P2.4`), обращения NSS (`P2.5`) |
 
 > **Лицензия:** `GPL-3.0-only` (см. [LICENSE](LICENSE) и [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Проект не аффилирован с 1С / Buhphone LLC; все товарные знаки принадлежат их правообладателям.  
-> **Статус релиза:** открытая предрелизная версия (beta). Статус готовности и чеклист выпуска — в [docs/RELEASE_PLAN.md](docs/RELEASE_PLAN.md).
+> **Статус релиза:** открытая предрелизная версия (beta). Подробный чеклист готовности — в [docs/RELEASE_PLAN.md](docs/RELEASE_PLAN.md).
+
+---
 
 ## Карта репозитория
 
@@ -29,14 +71,14 @@
 | [`SECURITY.md`](SECURITY.md) | Модель безопасности, хранение секретов и ограничения |
 | [`CHANGELOG.md`](CHANGELOG.md) | История изменений |
 
-## Требования
+## Требования для сборки из исходников
 
 - Windows 10 / 11 (x64)
 - Rust toolchain (`stable-x86_64-pc-windows-msvc`, проверено на `rustc 1.100.1`)
 - Visual Studio Build Tools 2022 (MSVC linker; для ускорения линковки доступен портативный `lld-link` через `. .\scripts\enable-lld.ps1` и автоопределение в `scripts\build-release.ps1`)
 - Опционально: Inno Setup 6 (`ISCC.exe`) — для локальной сборки установщика `-Installer`
 
-## Быстрый старт: сборка, тесты и запуск
+## Сборка, тесты и запуск
 
 Общий каталог сборки настроен в `.cargo/config.toml` (`target-dir = ".cargo-target"`).
 

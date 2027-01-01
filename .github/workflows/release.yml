@@ -63,10 +63,10 @@ jobs:
             }
           }
 
-      - name: Build release binary and Inno Setup installer (+crt-static)
+      - name: Build release binary, portable ZIP, and Inno Setup installer (+crt-static)
         run: |
           $profile = "${{ inputs.profile || 'dist' }}"
-          powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Profile $profile -StaticCrt -Installer
+          powershell -ExecutionPolicy Bypass -File .\scripts\build-release.ps1 -Profile $profile -StaticCrt -Zip -Installer
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify dist\connect-r.exe with --smoke-check
@@ -88,29 +88,33 @@ jobs:
           name: connect-r-windows-x64
           path: |
             dist/connect-r-*-win64-setup.exe
+            dist/connect-r-*-win64-portable.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
 
-      - name: Generate release notes with installer SHA-256
+      - name: Generate release notes with SHA-256
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
           $setup = Get-ChildItem -Path "dist\connect-r-*-win64-setup.exe" | Select-Object -First 1
+          $portable = Get-ChildItem -Path "dist\connect-r-*-win64-portable.zip" | Select-Object -First 1
           if (-not $setup) { throw "Installer not found in dist\" }
-          $hash = (Get-FileHash -Path $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          if (-not $portable) { throw "Portable ZIP not found in dist\" }
+          $setupHash = (Get-FileHash -Path $setup.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $portableHash = (Get-FileHash -Path $portable.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
           $tag = "${{ github.ref_name }}"
           $repo = "${{ github.repository }}"
           $notes = @(
             "## Установка",
             "",
-            "Скачайте и запустите **``$($setup.Name)``** (Windows x64).",
-            "",
-            "- Права администратора не требуются — программа по умолчанию устанавливается в профиль пользователя (``%LOCALAPPDATA%\Programs\ConnectR``).",
+            "- **Установщик (рекомендуется):** скачайте и запустите **``$($setup.Name)``** (Windows x64). Права администратора не требуются — программа по умолчанию устанавливается в профиль пользователя (``%LOCALAPPDATA%\Programs\ConnectR``).",
+            "- **Portable-архив:** скачайте **``$($portable.Name)``**, распакуйте и запустите ``connect-r.exe`` без установки (VC++ Redistributable не требуется).",
             "- При первом запуске Windows SmartScreen может показать предупреждение (сборка пока без цифровой подписи Authenticode): нажмите **«Подробнее» → «Выполнить в любом случае»**.",
             "",
             "### Проверка целостности (SHA-256)",
             "",
             "``````",
-            "$hash  $($setup.Name)",
+            "$setupHash  $($setup.Name)",
+            "$portableHash  $($portable.Name)",
             "``````",
             "",
             "Подробности изменений — в [CHANGELOG.md](https://github.com/$repo/blob/$tag/CHANGELOG.md).",
@@ -128,3 +132,4 @@ jobs:
           body_path: ${{ runner.temp }}/release_notes.md
           files: |
             dist/connect-r-*-win64-setup.exe
+            dist/connect-r-*-win64-portable.zip
